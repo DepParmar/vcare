@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class RentalOrder {
   final String id;
   final String userId;
@@ -7,8 +5,8 @@ class RentalOrder {
   final String phone;
   final List<String> toyIds;
   final String status;
-  final Timestamp createdAt;
-  final Timestamp? pickupDate;
+  final DateTime createdAt;
+  final DateTime? pickupDate;
   final bool notifyWhenAvailable;
 
   RentalOrder({
@@ -23,26 +21,37 @@ class RentalOrder {
     this.notifyWhenAvailable = false,
   });
 
-  factory RentalOrder.fromMap(String id, Map<String, dynamic> data) => RentalOrder(
-        id: id,
-        userId: data['userId'] ?? '',
-        childName: data['childName'] ?? '',
-        phone: data['phone'] ?? '',
-        toyIds: List<String>.from(data['toyIds'] ?? []),
-        status: data['status'] ?? 'pending',
-        createdAt: data['createdAt'] ?? Timestamp.now(),
-        pickupDate: data['pickupDate'],
-        notifyWhenAvailable: data['notifyWhenAvailable'] ?? false,
-      );
+  factory RentalOrder.fromMap(String id, Map<String, dynamic> data) {
+    return RentalOrder(
+      id: id,
+      userId: data['user_id'] ?? data['userId'] ?? '',
+      childName: data['child_name'] ?? data['childName'] ?? '',
+      phone: data['phone'] ?? data['email'] ?? '',
+      toyIds: List<String>.from(data['toy_ids'] ?? data['toyIds'] ?? []),
+      status: data['status'] ?? 'pending',
+      createdAt: data['created_at'] != null 
+          ? DateTime.parse(data['created_at'].toString())
+          : (data['createdAt'] != null 
+              ? DateTime.parse(data['createdAt'].toString())
+              : DateTime.now()),
+      pickupDate: data['pickup_date'] != null
+          ? DateTime.parse(data['pickup_date'].toString())
+          : (data['pickupDate'] != null
+              ? DateTime.parse(data['pickupDate'].toString())
+              : null),
+      notifyWhenAvailable: data['notify_when_available'] ?? 
+                          data['notifyWhenAvailable'] ?? false,
+    );
+  }
 
   Map<String, dynamic> toMap() => {
-        'userId': userId,
-        'childName': childName,
+        'user_id': userId,
+        'child_name': childName,
         'phone': phone,
-        'toyIds': toyIds,
+        'toy_ids': toyIds,
         'status': status,
-        'createdAt': createdAt,
-        'pickupDate': pickupDate,
-        'notifyWhenAvailable': notifyWhenAvailable,
+        'created_at': createdAt.toIso8601String(),
+        'pickup_date': pickupDate?.toIso8601String(),
+        'notify_when_available': notifyWhenAvailable,
       };
 }

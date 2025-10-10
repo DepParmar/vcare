@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../services/firestore_service.dart';
+import '../../core/service_locator.dart';
 import '../../state/cart_model.dart';
 import '../../state/session_model.dart';
 import '../../models/toy.dart';
@@ -12,7 +12,7 @@ class ShopScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fs = FirestoreService();
+    final watchToysUseCase = ServiceLocator().watchToysUseCase;
     final cart = context.watch<CartModel>();
     final session = context.watch<SessionModel>();
 
@@ -26,11 +26,17 @@ class ShopScreen extends StatelessWidget {
           ])
         ],
       ),
-      body: StreamBuilder<List<Toy>>(
-        stream: fs.watchToys(),
+      body: StreamBuilder(
+        stream: watchToysUseCase.execute(),
         builder: (context, snap) {
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final toys = snap.data!;
+          final result = snap.data!;
+          
+          if (result.isFailure) {
+            return Center(child: Text('Error: ${result.error.message}'));
+          }
+          
+          final toys = result.value;
           return GridView.builder(
             padding: const EdgeInsets.all(12),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: 0.7),
