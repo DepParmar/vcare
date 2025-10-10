@@ -1,9 +1,8 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../services/supabase_service.dart';
 import '../../state/session_model.dart';
-import '../user/phone_login_screen.dart';
+import '../user/email_login_screen.dart';
 import '../user/shop_screen.dart';
 import '../admin/admin_home_screen.dart';
 
@@ -14,6 +13,8 @@ class SplashRouter extends StatefulWidget {
 }
 
 class _SplashRouterState extends State<SplashRouter> {
+  final _supabaseService = SupabaseService();
+  
   @override
   void initState() {
     super.initState();
@@ -22,18 +23,60 @@ class _SplashRouterState extends State<SplashRouter> {
 
   Future<void> _route() async {
     await Future.delayed(const Duration(milliseconds: 300));
-    final u = FirebaseAuth.instance.currentUser;
-    if (u == null) {
-      if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const PhoneLoginScreen()));
+    
+    final currentUser = _supabaseService.currentUser;
+    
+    if (currentUser == null) {
+      if (mounted) {
+        Navigator.pushReplacement(
+          context, 
+          MaterialPageRoute(builder: (_) => const EmailLoginScreen())
+        );
+      }
       return;
     }
-    final doc = await FirebaseFirestore.instance.collection('users').doc(u.uid).get();
-    final role = (doc.data() ?? {})['role'] ?? 'user';
-    context.read<SessionModel>().setUser(uid: u.uid, phone: u.phone);
-    if (role == 'admin') {
-      if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminHomeScreen()));
-    } else {
-      if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const ShopScreen()));
+    
+    try {
+      // Get user data from Supabase
+      final userData = await _supabaseService.client
+        .from('users')
+        .select('role')
+        .eq('id', currentUser.id)
+        .maybeSingle();
+
+      final role = userData?['role'] ?? 'user';
+      
+      // Set session user
+      context.read<SessionModel>().setUser(
+        uid: currentUser.id,
+        email: currentUser.email,
+      );
+      
+      // Navigate based on role
+      if (role == 'admin') {
+        if (mounted) {
+          Navigator.pushReplacement(
+            context, 
+            MaterialPageRoute(builder: (_) => const AdminHomeScreen())
+          );
+        }
+      } else {
+        if (mounted) {
+          Navigator.pushReplacement(
+            context, 
+            MaterialPageRoute(builder: (_) => const ShopScreen())
+          );
+        }
+      }
+    } catch (e) {
+      print('Error in splash router: $e');
+      // Default to user role on error
+      if (mounted) {
+        Navigator.pushReplacement(
+          context, 
+          MaterialPageRoute(builder: (_) => const ShopScreen())
+        );
+      }
     }
   }
 
@@ -41,8 +84,4 @@ class _SplashRouterState extends State<SplashRouter> {
   Widget build(BuildContext context) {
     return const Scaffold(body: Center(child: CircularProgressIndicator()));
   }
-}
-
-extension on User {
-  get phone => null;
 }

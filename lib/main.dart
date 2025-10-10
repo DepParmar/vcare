@@ -1,13 +1,25 @@
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'core/environment.dart';
+import 'core/service_locator.dart';
 import 'screens/common/splash_router.dart';
+import 'services/supabase_service.dart';
 import 'state/cart_model.dart';
 import 'state/session_model.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
+  
+  // Load environment variables
+  await Environment.load();
+  
+  // Initialize Supabase
+  await SupabaseService.initialize();
+  
+  // Initialize service locator for dependency injection
+  ServiceLocator().initialize();
+  
   runApp(const VCareApp());
 }
 

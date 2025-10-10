@@ -1,10 +1,8 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../services/firestore_service.dart';
+import '../../services/supabase_service.dart';
 import '../../state/cart_model.dart';
 import '../../state/session_model.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 class CartScreen extends StatefulWidget {
   const CartScreen({super.key});
@@ -15,6 +13,9 @@ class CartScreen extends StatefulWidget {
 
 class _CartScreenState extends State<CartScreen> {
   DateTime? _pickup;
+  bool _isSubmitting = false;
+  final _supabaseService = SupabaseService();
+  
   @override
   Widget build(BuildContext context) {
     final cart = context.watch<CartModel>();
@@ -41,13 +42,44 @@ class _CartScreenState extends State<CartScreen> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: ElevatedButton.icon(
-              onPressed: ids.isEmpty || _pickup==null ? null : () async {
-                final u = FirebaseAuth.instance.currentUser!;
-                await FirestoreService().createOrder(userId: u.uid, childName: session.childName ?? '', phone: session.phone ?? '', toyIds: ids, pickupDate: Timestamp.fromDate(_pickup!));
-                context.read<CartModel>().clear();
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Order placed. Pay offline at pickup.')));
-                  Navigator.pop(context);
+              onPressed: ids.isEmpty || _pickup==null || _isSubmitting ? null : () async {
+                if (session.uid == null || session.email == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Please login to place an order'))
+                  );
+                  return;
+                }
+                
+                setState(() => _isSubmitting = true);
+                
+                try {
+                  // Create order in Supabase
+                  await _supabaseService.client.from('orders').insert({
+                    'user_id': session.uid,
+                    'child_name': session.childName ?? '',
+                    'email': session.email ?? '',
+                    'toy_ids': ids,
+                    'pickup_date': _pickup!.toIso8601String(),
+                    'status': 'pending'
+                  });
+                  
+                  // Clear cart
+                  context.read<CartModel>().clear();
+                  
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Order placed. Pay offline at pickup.'))
+                    );
+                    Navigator.pop(context);
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Error placing order: $e'))
+                    );
+                  }
+                } finally {
+                  if (mounted) setState(() => _isSubmitting = false);
                 }
               },
               icon: const Icon(Icons.check),

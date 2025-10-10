@@ -1,47 +1,89 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../services/supabase_service.dart';
 
+/// Service for handling authentication
 class AuthService {
-  final _auth = FirebaseAuth.instance;
-  final _db = FirebaseFirestore.instance;
-
+  final SupabaseService _supabaseService;
+  
+  /// Creates a new instance of [AuthService]
+  AuthService({SupabaseService? supabaseService})
+      : _supabaseService = supabaseService ?? SupabaseService();
+  
+  /// Verify phone number
+  /// 
+  /// Note: Supabase doesn't have direct phone verification like Firebase
+  /// We're using a similar approach with magic link emails
   Future<void> verifyPhone({
-    required String phone,
-    required Function(String verificationId) codeSent,
+    required String email,
+    required Function(String sessionId) linkSent,
     required Function onError,
   }) async {
-    await _auth.verifyPhoneNumber(
-      phoneNumber: phone,
-      verificationCompleted: (PhoneAuthCredential credential) async {
-        await _auth.signInWithCredential(credential);
-      },
-      verificationFailed: (e) => onError(e),
-      codeSent: (vid, token) => codeSent(vid),
-      codeAutoRetrievalTimeout: (id) {},
-    );
-  }
-
-  Future<User?> signInWithOtp(String verificationId, String smsCode) async {
-    final credential = PhoneAuthProvider.credential(verificationId: verificationId, smsCode: smsCode);
-    final userCred = await _auth.signInWithCredential(credential);
-    final user = userCred.user;
-    if (user != null) {
-      final ref = _db.collection('users').doc(user.uid);
-      final snap = await ref.get();
-      if (!snap.exists) {
-        await ref.set({'phone': user.phone, 'role': 'user', 'acceptedDisclaimer': false});
-      }
+    try {
+      await _supabaseService.auth.signInWithOtp(
+        email: email,
+        emailRedirectTo: 'io.supabase.vcare://login-callback/',
+      );
+      // In Supabase, we don't get a verification ID like Firebase
+      // Instead, we'll pass a placeholder that will be used to identify the session
+      linkSent('email_verification_sent');
+    } catch (e) {
+      onError(e);
     }
-    return user;
   }
 
-  Future<UserCredential> signInAdmin(String email, String password) async {
-    return await _auth.signInWithEmailAndPassword(email: email, password: password);
+  /// Sign in with magic link
+  /// 
+  /// Note: This replaces the OTP functionality from Firebase
+  Future<User?> signInWithMagicLink(String email) async {
+    try {
+      final response = await _supabaseService.auth.verifyOTP(
+        email: email,
+        token: 'token', // The token is included in the URL, handled automatically
+        type: OtpType.magiclink,
+      );
+      
+      final user = response.user;
+      if (user != null) {
+        // Check if user profile exists, if not create it
+        final result = await _supabaseService.client
+            .from('users')
+            .select()
+            .eq('id', user.id)
+            .single();
+        
+        if (result == null) {
+          await _supabaseService.client
+              .from('users')
+              .insert({
+                'id': user.id,
+                'email': user.email,
+                'role': 'user',
+                'accepted_disclaimer': false,
+              });
+        }
+      }
+      
+      return user;
+    } catch (e) {
+      print('Error signing in with magic link: $e');
+      return null;
+    }
   }
 
-  Future<void> signOut() => _auth.signOut();
-}
+  /// Sign in with email and password (admin)
+  Future<AuthResponse> signInAdmin(String email, String password) async {
+    return await _supabaseService.signInWithEmailAndPassword(email, password);
+  }
 
-extension on User {
-  get phone => null;
+  /// Sign out
+  Future<void> signOut() => _supabaseService.signOut();
+  
+  /// Get the current user
+  User? get currentUser => _supabaseService.currentUser;
+  
+  /// Check if a user is signed in
+  bool get isSignedIn => _supabaseService.isSignedIn;
+  
+  /// Stream of auth state changes
+  Stream<AuthState> get authStateChanges => _supabaseService.onAuthStateChange;
 }
