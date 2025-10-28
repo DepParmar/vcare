@@ -17,7 +17,7 @@ class AddToyUseCase {
     required String description,
     required String price,
     required String stock,
-    required File? imageFile,
+    required List<File>? imageFiles,
     String category = 'General',
   }) async {
     // Validate input
@@ -50,7 +50,7 @@ class AddToyUseCase {
         description: description,
         price: validatedPrice,
         stock: validatedStock,
-        imageFile: imageFile,
+        imageFiles: imageFiles,
         category: category,
       );
     } catch (e) {
@@ -123,7 +123,7 @@ class UpdateToyUseCase {
     String? description,
     String? price,
     String? stock,
-    File? imageFile,
+    List<File>? imageFiles,
     String? category,
   }) async {
     try {
@@ -153,7 +153,7 @@ class UpdateToyUseCase {
         description: description,
         price: parsedPrice,
         stock: parsedStock,
-        imageFile: imageFile,
+        imageFiles: imageFiles,
         category: category,
       );
     } catch (e) {

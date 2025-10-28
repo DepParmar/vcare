@@ -1,16 +1,19 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
 import 'package:lottie/lottie.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 import '../../services/supabase_service.dart';
+import '../../services/twilio_service.dart';
 import '../../state/session_model.dart';
 import '../../core/app_theme.dart';
 import 'shop_screen.dart';
 
 class PhoneAuthScreen extends StatefulWidget {
-  const PhoneAuthScreen({super.key});
+  final bool returnToCaller;
+  const PhoneAuthScreen({super.key, this.returnToCaller = false});
 
   @override
   State<PhoneAuthScreen> createState() => _PhoneAuthScreenState();
@@ -26,17 +29,35 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   bool _codeSent = false;
   String _errorMessage = '';
   
+  // Resend OTP timer
+  int _resendTimer = 0;
+  Timer? _timer;
+  
   final SupabaseService _supabaseService = SupabaseService();
+  final TwilioService _twilioService = TwilioService();
   
   // Regex to validate phone number (10 digits)
   final _phoneRegex = RegExp(r'^\d{10}$');
   
   @override
   void dispose() {
+    _timer?.cancel();
     _phoneController.dispose();
     _childNameController.dispose();
     _otpController.dispose();
     super.dispose();
+  }
+  
+  void _startResendTimer() {
+    setState(() => _resendTimer = 60); // 60 seconds countdown
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_resendTimer > 0) {
+        setState(() => _resendTimer--);
+      } else {
+        timer.cancel();
+      }
+    });
   }
   
   Future<void> _sendOtp() async {
@@ -56,18 +77,34 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     });
     
     try {
-      // For phone auth, we need to use email as Supabase doesn't directly support phone OTP
-      // We'll create a virtual email using the phone number
-      final phoneEmail = '${_phoneController.text}@phone.vcare.app';
+      // Send OTP via Twilio SMS
+      final success = await _twilioService.sendOTP(_phoneController.text);
       
-      await _supabaseService.auth.signInWithOtp(
-        email: phoneEmail,
-      );
-      
-      setState(() {
-        _codeSent = true;
-        _isVerifying = false;
-      });
+      if (success) {
+        setState(() {
+          _codeSent = true;
+          _isVerifying = false;
+        });
+        
+        // Start the resend timer
+        _startResendTimer();
+        
+        // Show success message
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('OTP sent to +91 ${_phoneController.text}'),
+              backgroundColor: Colors.green,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } else {
+        setState(() {
+          _errorMessage = 'Failed to send OTP. Please try again.';
+          _isVerifying = false;
+        });
+      }
     } catch (e) {
       setState(() {
         _errorMessage = 'Error sending OTP: ${e.toString()}';
@@ -78,7 +115,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   
   Future<void> _verifyOtp() async {
     if (_otpController.text.isEmpty || _otpController.text.length < 6) {
-      setState(() => _errorMessage = 'Please enter a valid OTP code');
+      setState(() => _errorMessage = 'Please enter a valid 6-digit OTP code');
       return;
     }
     
@@ -88,49 +125,35 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     });
     
     try {
-      // Use the same virtual email for verification
+      // Verify OTP with Twilio service
+      final isValid = _twilioService.verifyOTP(_phoneController.text, _otpController.text);
+      
+      print('📱 OTP Verification: Phone=${_phoneController.text}, OTP=${_otpController.text}, Valid=$isValid');
+      
+      if (!isValid) {
+        setState(() {
+          _errorMessage = 'Invalid OTP. Please check and try again.';
+          _isVerifying = false;
+        });
+        return;
+      }
+      
+      // OTP is valid - now authenticate with Supabase using email
       final phoneEmail = '${_phoneController.text}@phone.vcare.app';
       
-      final response = await _supabaseService.auth.verifyOTP(
-        email: phoneEmail,
-        token: _otpController.text,
-        type: OtpType.email,
-      );
+      // We need to auto-verify since we already verified via Twilio
+      // For simplicity, we'll create the user session directly
+      // Check if user exists in our database
+      final userId = await _createOrGetUser(phoneEmail);
       
-      if (response.user != null) {
-        // Check if user profile exists, if not create it
-        try {
-          await _supabaseService.client
-            .from('users')
-            .select()
-            .eq('id', response.user!.id)
-            .single();
-          
-          // User exists - profile already created
-            
-        } catch (e) {
-          // No record found or other error - create a new user profile
-          if (e is PostgrestException && e.code == 'PGRST116') {
-            await _supabaseService.client
-              .from('users')
-              .insert({
-                'id': response.user!.id,
-                'email': response.user!.email ?? '',
-                'full_name': _childNameController.text, // Add child's name
-                'phone': _phoneController.text, // Add phone number
-                'role': 'user',
-                'accepted_disclaimer': false,
-              });
-          } else {
-            print('Error checking user profile: $e');
-          }
-        }
-        
-        // Set session user (phone and childName stored temporarily for checkout)
+      print('👤 User ID: $userId');
+      
+      if (userId != null) {
+        // Set session user
         final sessionModel = Provider.of<SessionModel>(context, listen: false);
         sessionModel.setUser(
-          uid: response.user!.id,
-          email: response.user!.email,
+          uid: userId,
+          email: phoneEmail,
           phone: _phoneController.text,
           childName: _childNameController.text,
         );
@@ -140,21 +163,103 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
           _isVerifying = false;
         });
         
-        // Navigate to the shop screen after a short delay
+        print('✅ Session set successfully. Redirecting...');
+        
+        // After verifying, either return to caller or go to shop
         await Future.delayed(const Duration(seconds: 1));
         if (mounted) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (_) => const ShopScreen()),
-          );
+          if (widget.returnToCaller) {
+            Navigator.pop(context, true);
+          } else {
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (_) => const ShopScreen()),
+            );
+          }
         }
+      } else {
+        print('❌ User ID is null - showing error to user');
+        setState(() {
+          _errorMessage = 'Failed to create user account. Please check console logs and run database migrations.';
+          _isVerifying = false;
+        });
       }
     } catch (e) {
       setState(() {
         _errorMessage = 'Error verifying OTP: ${e.toString()}';
         _isVerifying = false;
       });
+      print('Error during verification: $e');
     }
+  }
+  
+  /// Create or get existing user from database
+  Future<String?> _createOrGetUser(String email) async {
+    try {
+      print('🔍 Checking for existing user with email: $email');
+      
+      // Try to get existing user
+      final existingUsers = await _supabaseService.client
+          .from('users')
+          .select()
+          .eq('email', email)
+          .limit(1);
+      
+      if (existingUsers.isNotEmpty) {
+        final userId = existingUsers.first['id'] as String;
+        print('✅ Found existing user: $userId');
+        return userId;
+      }
+      
+      print('📝 Creating new user...');
+      
+      // Generate a unique user ID
+      final userId = await _generateUniqueUserId();
+      print('🆔 Generated UUID: $userId');
+      
+      // Create new user record - simple structure without role/disclaimer
+      // Admin login is separate (PIN-based), so this is only for regular users
+      final newUserData = {
+        'id': userId,
+        'email': email,
+        'full_name': _childNameController.text.isEmpty ? 'User' : _childNameController.text,
+        'phone': _phoneController.text,
+      };
+      
+      print('💾 Inserting user data: $newUserData');
+      
+      final response = await _supabaseService.client
+          .from('users')
+          .insert(newUserData)
+          .select()
+          .single();
+      
+      print('✅ User created successfully: ${response['id']}');
+      return response['id'] as String;
+    } catch (e) {
+      print('❌ Error creating/getting user: $e');
+      print('📋 Error type: ${e.runtimeType}');
+      print('📋 Error details: ${e.toString()}');
+      
+      // Check for common errors
+      if (e.toString().contains('foreign key') || e.toString().contains('violates')) {
+        print('⚠️ SOLUTION: Users table has constraint issues');
+        print('⚠️ Run docs/create_users_table.sql to recreate table');
+      } else if (e.toString().contains('relation') || e.toString().contains('does not exist')) {
+        print('⚠️ SOLUTION: Users table does not exist!');
+        print('⚠️ Run docs/create_users_table.sql to create it');
+      } else if (e.toString().contains('duplicate key')) {
+        print('⚠️ User with this email or phone already exists');
+      }
+      
+      return null;
+    }
+  }
+  
+  /// Generate a unique user ID (UUID v4)
+  Future<String> _generateUniqueUserId() async {
+    const uuid = Uuid();
+    return uuid.v4();
   }
   
   // Show the success animation when verification is complete
@@ -216,12 +321,12 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                     Center(
                       child: Image.asset(
                         'assets/logo.png',
-                        width: 120,
-                        height: 120,
+                        width: 150,
+                        height: 150,
                         errorBuilder: (context, error, stackTrace) {
                           return Container(
-                            width: 120,
-                            height: 120,
+                            width: 150,
+                            height: 150,
                             decoration: BoxDecoration(
                               color: AppTheme.backgroundLight,
                               shape: BoxShape.circle,
@@ -373,16 +478,39 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                           const SizedBox(height: 12),
                           Align(
                             alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: _isVerifying ? null : _sendOtp,
-                              child: Text(
-                                'Resend Code',
-                                style: TextStyle(
-                                  color: AppTheme.primaryColor,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                            child: _resendTimer > 0
+                                ? Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.timer_outlined,
+                                          size: 18,
+                                          color: AppTheme.textSecondaryLight,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Resend in $_resendTimer s',
+                                          style: TextStyle(
+                                            color: AppTheme.textSecondaryLight,
+                                            fontWeight: FontWeight.w500,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : TextButton(
+                                    onPressed: _isVerifying ? null : _sendOtp,
+                                    child: Text(
+                                      'Resend Code',
+                                      style: TextStyle(
+                                        color: AppTheme.primaryColor,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
                           ),
                         ],
                       ),
@@ -403,7 +531,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                                 }
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primaryColor,
+                          backgroundColor: const Color.fromARGB(255, 27, 93, 154),
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 16),
                           shape: RoundedRectangleBorder(

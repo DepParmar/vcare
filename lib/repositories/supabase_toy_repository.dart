@@ -65,25 +65,26 @@ class SupabaseToyRepository implements ToyRepository {
     required String description,
     required int price,
     required int stock,
-    required File? imageFile,
+    required List<File>? imageFiles,
     String category = 'General',
   }) async {
     try {
-      String imageUrl = '';
-      
-      // Upload image if provided
-      if (imageFile != null) {
-        try {
-          final result = await _uploadImage(imageFile);
-          if (result.isFailure) {
-            return Result.failure(result.error);
+      final uploadedUrls = <String>[];
+      // Upload images if provided
+      if (imageFiles != null && imageFiles.isNotEmpty) {
+        for (final f in imageFiles) {
+          try {
+            final result = await _uploadImage(f);
+            if (result.isFailure) {
+              return Result.failure(result.error);
+            }
+            uploadedUrls.add(result.value);
+          } catch (e) {
+            return Result.failure(AppError.server(
+              'Failed to upload image',
+              originalError: e,
+            ));
           }
-          imageUrl = result.value;
-        } catch (e) {
-          return Result.failure(AppError.server(
-            'Failed to upload image',
-            originalError: e,
-          ));
         }
       }
       
@@ -99,7 +100,8 @@ class SupabaseToyRepository implements ToyRepository {
             'description': description,
             'price': price,
             'stock': stock,
-            'image_url': imageUrl,
+            // join multiple urls using '||' for backward compatibility
+            'image_url': uploadedUrls.isNotEmpty ? uploadedUrls.join('||') : '',
             'category': category,
             'created_at': DateTime.now().toIso8601String(),
           });
@@ -120,7 +122,7 @@ class SupabaseToyRepository implements ToyRepository {
     String? description,
     int? price,
     int? stock,
-    File? imageFile,
+    List<File>? imageFiles,
     String? category,
     String? imageUrl,
   }) async {
@@ -133,20 +135,15 @@ class SupabaseToyRepository implements ToyRepository {
       if (stock != null) updates['stock'] = stock;
       if (category != null) updates['category'] = category;
       
-      // Upload new image if provided
-      if (imageFile != null) {
-        try {
-          final result = await _uploadImage(imageFile);
-          if (result.isFailure) {
-            return Result.failure(result.error);
-          }
-          updates['image_url'] = result.value;
-        } catch (e) {
-          return Result.failure(AppError.server(
-            'Failed to upload image',
-            originalError: e,
-          ));
+      // Upload new images if provided
+      if (imageFiles != null && imageFiles.isNotEmpty) {
+        final uploaded = <String>[];
+        for (final f in imageFiles) {
+          final r = await _uploadImage(f);
+          if (r.isFailure) return Result.failure(r.error);
+          uploaded.add(r.value);
         }
+        updates['image_url'] = uploaded.join('||');
       } else if (imageUrl != null) {
         updates['image_url'] = imageUrl;
       }

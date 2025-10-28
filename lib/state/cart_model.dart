@@ -10,15 +10,22 @@ class CartModel extends ChangeNotifier {
 
   // Initialize cart from storage
   Future<void> init() async {
-    if (_isInitialized) return;
+    if (_isInitialized) {
+      debugPrint('Cart: Already initialized with ${_toyIds.length} items');
+      return;
+    }
     
     try {
+      debugPrint('Cart: Initializing from storage...');
       final prefs = await SharedPreferences.getInstance();
       final List<String>? savedCart = prefs.getStringList(_cartKey);
-      if (savedCart != null) {
+      if (savedCart != null && savedCart.isNotEmpty) {
         _toyIds.clear();
         _toyIds.addAll(savedCart);
         debugPrint('Cart: Loaded ${_toyIds.length} items from storage');
+        debugPrint('Cart: Loaded IDs: $savedCart');
+      } else {
+        debugPrint('Cart: No saved cart found in storage');
       }
       _isInitialized = true;
       notifyListeners();
@@ -32,6 +39,11 @@ class CartModel extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_cartKey, _toyIds);
+      debugPrint('Cart: Saved ${_toyIds.length} items to storage');
+      
+      // Verify save
+      final verify = prefs.getStringList(_cartKey);
+      debugPrint('Cart: Verified ${verify?.length ?? 0} items in storage');
     } catch (e) {
       debugPrint('Cart: Error saving to storage: $e');
     }
@@ -45,8 +57,11 @@ class CartModel extends ChangeNotifier {
     if (!_toyIds.contains(toyId)) {
       _toyIds.add(toyId);
       debugPrint('Cart: Added toy ID: $toyId. Total items: ${_toyIds.length}');
+      debugPrint('Cart: Current cart IDs: $_toyIds');
       _saveToStorage();
       notifyListeners();
+    } else {
+      debugPrint('Cart: Toy ID $toyId already in cart');
     }
   }
 

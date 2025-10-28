@@ -77,6 +77,12 @@ class _CartScreenState extends State<CartScreen> {
     final ids = cart.toyIds;
     final session = context.watch<SessionModel>();
 
+    // Debug logging
+    debugPrint('=== CART SCREEN BUILD ===');
+    debugPrint('Cart has ${ids.length} items');
+    debugPrint('Cart IDs: $ids');
+    debugPrint('User session: ${session.uid ?? "not logged in"}');
+
     return Scaffold(
       appBar: AppBar(
         title: Text(

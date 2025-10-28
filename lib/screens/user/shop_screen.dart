@@ -12,8 +12,9 @@ import '../../state/wishlist_model.dart';
 import '../../models/toy.dart';
 import '../../services/supabase_service.dart';
 import '../../core/app_theme.dart';
-import 'cart_screen.dart';
 import 'wishlist_screen.dart';
+import 'phone_auth_screen.dart';
+import 'my_orders_screen.dart';
 import '../admin/admin_login_screen.dart';
 
 class ShopScreen extends StatefulWidget {
@@ -237,21 +238,12 @@ class _ShopScreenState extends State<ShopScreen> {
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
-                          onPressed: t.stock <= 0 ? null : () {
-                            cart.add(t.id);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('${t.name} added to cart!'),
-                                backgroundColor: AppTheme.primaryColor.withOpacity(0.8),
-                                behavior: SnackBarBehavior.floating,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                            );
+                          onPressed: t.stock <= 0 ? null : () async {
+                            // Rent Now flow: directly create a rental order for this toy
+                            await _rentNow(context, t);
                           },
-                          icon: const Icon(Icons.shopping_cart_outlined, size: 16),
-                          label: const Text('Add'),
+                          icon: const Icon(Icons.shopping_bag, size: 16),
+                          label: const Text('Rent Now'),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: t.stock <= 0 ? Colors.grey : AppTheme.primaryColor,
                             foregroundColor: Colors.white,
@@ -273,6 +265,115 @@ class _ShopScreenState extends State<ShopScreen> {
     );
   }
 
+  Future<void> _rentNow(BuildContext context, Toy toy) async {
+    final session = context.read<SessionModel>();
+    final supa = SupabaseService();
+
+    if (toy.stock <= 0) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Toy is out of stock')),
+        );
+      }
+      return;
+    }
+
+    // Ensure user is logged in
+    if (session.uid == null) {
+      // push phone auth and return here after login
+      final res = await Navigator.push<bool?>(
+        context,
+        MaterialPageRoute(builder: (_) => const PhoneAuthScreen(returnToCaller: true)),
+      );
+      if (res != true && session.uid == null) {
+        // user didn't complete login
+        return;
+      }
+    }
+
+    // Re-check session
+    if (session.uid == null) return;
+
+    // Check active rented toys count (pending/confirmed)
+    try {
+      final rows = await supa.client
+          .from('rental_orders')
+          .select('toy_ids')
+          .filter('status', 'in', ['pending', 'confirmed'])
+          .eq('user_id', session.uid!);      int existing = 0;
+      for (final r in (rows as List)) {
+        final list = r['toy_ids'] as List?;
+        if (list != null) existing += list.length;
+      }
+
+      if (existing >= 3) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('You cannot rent more than 3 toys at a time')),
+          );
+        }
+        return;
+      }
+
+      if (existing + 1 > 3) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Renting this toy would exceed your 3-toy limit')),
+          );
+        }
+        return;
+      }
+
+      // Create rental order
+      await supa.client.from('rental_orders').insert({
+        'user_id': session.uid,
+        'child_name': session.childName ?? 'Not provided',
+        'phone': session.phone ?? session.email ?? '',
+        'toy_ids': [toy.id],
+        'pickup_date': null,
+        'status': 'pending',
+        'notify_when_available': false,
+      });
+
+      if (context.mounted) {
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (BuildContext context) {
+            return Dialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.check_circle, size: 72, color: Colors.green),
+                    const SizedBox(height: 16),
+                    const Text('Rental Created', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 12),
+                    const Text('Your rental request has been placed. Please pay at pickup.'),
+                    const SizedBox(height: 20),
+                    ElevatedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('OK'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      }
+
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to create rental: $e')),
+        );
+      }
+    }
+  }
+
   // Function to show toy detail bottom sheet
   void _showToyDetailBottomSheet(BuildContext context, Toy toy) {
     showModalBottomSheet(
@@ -287,6 +388,9 @@ class _ShopScreenState extends State<ShopScreen> {
           builder: (context, scrollController) {
             return StatefulBuilder(
               builder: (context, setState) {
+                int _currentImageIndex = 0;
+                final PageController _pageController = PageController();
+                
                 return Container(
                   decoration: BoxDecoration(
                     color: Colors.white,
@@ -319,7 +423,7 @@ class _ShopScreenState extends State<ShopScreen> {
                           controller: scrollController,
                           padding: const EdgeInsets.all(24),
                           children: [
-                            // Image section
+                            // Image gallery section
                             Container(
                               height: 300,
                               decoration: BoxDecoration(
@@ -332,55 +436,100 @@ class _ShopScreenState extends State<ShopScreen> {
                                   ),
                                 ],
                               ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(20),
-                                child: toy.imageUrl.isEmpty 
-                                  ? Container(
-                                      color: AppTheme.backgroundLight,
-                                      child: Icon(
-                                        Icons.toys_outlined,
-                                        size: 100,
-                                        color: AppTheme.textSecondaryLight,
-                                      ),
-                                    )
-                                  : GestureDetector(
-                                      onTap: () {
-                                        Navigator.push(
-                                          context,
-                                          PageTransition(
-                                            type: PageTransitionType.fade,
-                                            child: PhotoView(
-                                              imageProvider: CachedNetworkImageProvider(toy.imageUrl),
-                                              backgroundDecoration: const BoxDecoration(
-                                                color: Colors.black,
+                              child: Stack(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(20),
+                                    child: toy.imageUrls.isEmpty 
+                                      ? Container(
+                                          color: AppTheme.backgroundLight,
+                                          child: Icon(
+                                            Icons.toys_outlined,
+                                            size: 100,
+                                            color: AppTheme.textSecondaryLight,
+                                          ),
+                                        )
+                                      : PageView.builder(
+                                          controller: _pageController,
+                                          itemCount: toy.imageUrls.length,
+                                          onPageChanged: (index) {
+                                            setState(() {
+                                              _currentImageIndex = index;
+                                            });
+                                          },
+                                          itemBuilder: (context, index) {
+                                            return GestureDetector(
+                                              onTap: () {
+                                                Navigator.push(
+                                                  context,
+                                                  PageTransition(
+                                                    type: PageTransitionType.fade,
+                                                    child: PhotoView(
+                                                      imageProvider: CachedNetworkImageProvider(toy.imageUrls[index]),
+                                                      backgroundDecoration: const BoxDecoration(
+                                                        color: Colors.black,
+                                                      ),
+                                                      minScale: PhotoViewComputedScale.contained,
+                                                      maxScale: PhotoViewComputedScale.covered * 2,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                              child: Hero(
+                                                tag: 'toy-image-${toy.id}-$index',
+                                                child: CachedNetworkImage(
+                                                  imageUrl: toy.imageUrls[index],
+                                                  fit: BoxFit.cover,
+                                                  placeholder: (context, url) => Shimmer.fromColors(
+                                                    baseColor: Colors.grey[300]!,
+                                                    highlightColor: Colors.grey[100]!,
+                                                    child: Container(color: Colors.white),
+                                                  ),
+                                                  errorWidget: (context, url, error) => Container(
+                                                    color: AppTheme.backgroundLight,
+                                                    child: Icon(
+                                                      Icons.error_outline,
+                                                      size: 50,
+                                                      color: AppTheme.error,
+                                                    ),
+                                                  ),
+                                                ),
                                               ),
-                                              minScale: PhotoViewComputedScale.contained,
-                                              maxScale: PhotoViewComputedScale.covered * 2,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                      child: Hero(
-                                        tag: 'toy-image-${toy.id}',
-                                        child: CachedNetworkImage(
-                                          imageUrl: toy.imageUrl,
-                                          fit: BoxFit.cover,
-                                          placeholder: (context, url) => Shimmer.fromColors(
-                                            baseColor: Colors.grey[300]!,
-                                            highlightColor: Colors.grey[100]!,
-                                            child: Container(color: Colors.white),
-                                          ),
-                                          errorWidget: (context, url, error) => Container(
-                                            color: AppTheme.backgroundLight,
-                                            child: Icon(
-                                              Icons.error_outline,
-                                              size: 50,
-                                              color: AppTheme.error,
+                                            );
+                                          },
+                                        ),
+                                  ),
+                                  // Image indicators
+                                  if (toy.imageUrls.length > 1)
+                                    Positioned(
+                                      bottom: 16,
+                                      left: 0,
+                                      right: 0,
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: List.generate(
+                                          toy.imageUrls.length,
+                                          (index) => Container(
+                                            margin: const EdgeInsets.symmetric(horizontal: 4),
+                                            width: 8,
+                                            height: 8,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: _currentImageIndex == index
+                                                  ? AppTheme.primaryColor
+                                                  : Colors.white.withOpacity(0.5),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: Colors.black.withOpacity(0.3),
+                                                  blurRadius: 4,
+                                                ),
+                                              ],
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
+                                ],
                               ),
                             ),
                             const SizedBox(height: 24),
@@ -511,26 +660,17 @@ class _ShopScreenState extends State<ShopScreen> {
                             
                             const SizedBox(height: 30),
                             
-                            // Add to cart button
+                            // Rent Now button
                             Consumer<CartModel>(
                               builder: (context, cart, child) {
                                 return ElevatedButton.icon(
-                                  onPressed: toy.stock <= 0 ? null : () {
-                                    cart.add(toy.id);
+                                  onPressed: toy.stock <= 0 ? null : () async {
+                                    // Close the modal and trigger rent now
                                     Navigator.pop(context);
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text('${toy.name} added to cart!'),
-                                        backgroundColor: AppTheme.primaryColor.withOpacity(0.8),
-                                        behavior: SnackBarBehavior.floating,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                      ),
-                                    );
+                                    await _rentNow(context, toy);
                                   },
-                                  icon: const Icon(Icons.shopping_cart_outlined),
-                                  label: Text(toy.stock <= 0 ? 'Out of Stock' : 'Add to Cart'),
+                                  icon: const Icon(Icons.shopping_bag_outlined),
+                                  label: Text(toy.stock <= 0 ? 'Out of Stock' : 'Rent Now'),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: toy.stock <= 0 ? Colors.grey : AppTheme.primaryColor,
                                     foregroundColor: Colors.white,
@@ -735,44 +875,17 @@ class _ShopScreenState extends State<ShopScreen> {
                 ),
             ],
           ),
-          // Cart button
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.shopping_cart_outlined),
-                onPressed: () => Navigator.push(
-                  context, 
-                  PageTransition(
-                    type: PageTransitionType.rightToLeft, 
-                    child: const CartScreen()
-                  )
-                ),
-              ),
-              if (cart.toyIds.isNotEmpty)
-                Positioned(
-                  right: 8,
-                  top: 8,
-                  child: Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryColor,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                    child: Text(
-                      '${cart.toyIds.length}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  ).animate(delay: 200.ms)
-                    .scale(duration: 300.ms, curve: Curves.elasticOut),
-                ),
-            ],
+          // My Orders button
+          IconButton(
+            icon: const Icon(Icons.history_outlined),
+            tooltip: 'My Orders',
+            onPressed: () => Navigator.push(
+              context, 
+              PageTransition(
+                type: PageTransitionType.rightToLeft, 
+                child: const MyOrdersScreen()
+              )
+            ),
           ),
           const SizedBox(width: 8),
         ],

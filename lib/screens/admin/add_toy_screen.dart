@@ -15,7 +15,7 @@ class _AddToyScreenState extends State<AddToyScreen> {
   final _desc = TextEditingController();
   final _price = TextEditingController();
   final _stock = TextEditingController(text: '1');
-  File? _image;
+  List<File> _images = [];
   bool _isLoading = false;
   String? _errorMessage;
   
@@ -31,12 +31,14 @@ class _AddToyScreenState extends State<AddToyScreen> {
     super.dispose();
   }
 
-  Future<void> _pickImage() async {
+  Future<void> _pickImages() async {
     try {
-      final img = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 75);
-      if (img != null) setState(() => _image = File(img.path));
+      final imgs = await ImagePicker().pickMultiImage(imageQuality: 75);
+      if (imgs.isNotEmpty) {
+        setState(() => _images = imgs.map((e) => File(e.path)).toList());
+      }
     } catch (e) {
-      _showError('Failed to pick image: $e');
+      _showError('Failed to pick images: $e');
     }
   }
   
@@ -51,7 +53,7 @@ class _AddToyScreenState extends State<AddToyScreen> {
       description: _desc.text.trim(),
       price: _price.text.trim(),
       stock: _stock.text.trim(),
-      imageFile: _image,
+      imageFiles: _images.isEmpty ? null : _images,
     );
     
     if (mounted) {
@@ -88,20 +90,29 @@ class _AddToyScreenState extends State<AddToyScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Image picker
+            // Image picker (multiple)
             GestureDetector(
-              onTap: _isLoading ? null : _pickImage,
+              onTap: _isLoading ? null : _pickImages,
               child: Container(
                 height: 160,
                 decoration: BoxDecoration(
                   color: Colors.grey.shade200,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: _image == null
-                    ? const Center(child: Text('Tap to upload image'))
-                    : ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.file(_image!, height: 160, fit: BoxFit.cover),
+                child: _images.isEmpty
+                    ? const Center(child: Text('Tap to upload images (multiple)'))
+                    : ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _images.length,
+                        itemBuilder: (context, i) {
+                          return Padding(
+                            padding: const EdgeInsets.all(8.0),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.file(_images[i], height: 160, fit: BoxFit.cover),
+                            ),
+                          );
+                        },
                       ),
               ),
             ),

@@ -15,7 +15,7 @@ abstract class ToyRepository {
     required String description,
     required int price,
     required int stock,
-    required File? imageFile,
+    required List<File>? imageFiles,
     String category = 'General',
   });
   
@@ -26,7 +26,7 @@ abstract class ToyRepository {
     String? description,
     int? price,
     int? stock,
-    File? imageFile,
+    List<File>? imageFiles,
     String? category,
     String? imageUrl,
   });

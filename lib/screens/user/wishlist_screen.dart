@@ -3,13 +3,14 @@ import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:lottie/lottie.dart';
+import 'package:intl/intl.dart';
 
 import '../../services/supabase_service.dart';
 import '../../state/wishlist_model.dart';
-import '../../state/cart_model.dart';
+import '../../state/session_model.dart';
 import '../../models/toy.dart';
 import '../../core/app_theme.dart';
-import 'cart_screen.dart';
+import 'phone_auth_screen.dart';
 
 class WishlistScreen extends StatelessWidget {
   const WishlistScreen({super.key});
@@ -17,7 +18,6 @@ class WishlistScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wishlist = context.watch<WishlistModel>();
-    final cart = context.watch<CartModel>();
     final supabaseService = SupabaseService();
     
     if (wishlist.toyIds.isEmpty) {
@@ -237,44 +237,11 @@ class WishlistScreen extends StatelessWidget {
                                         const Spacer(),
                                         if (toy.stock > 0)
                                           ElevatedButton.icon(
-                                            onPressed: () {
-                                              if (cart.toyIds.length >= 5) {
-                                                ScaffoldMessenger.of(context).showSnackBar(
-                                                  SnackBar(
-                                                    content: const Text('Maximum 5 items allowed in cart'),
-                                                    backgroundColor: AppTheme.error,
-                                                    behavior: SnackBarBehavior.floating,
-                                                    shape: RoundedRectangleBorder(
-                                                      borderRadius: BorderRadius.circular(10),
-                                                    ),
-                                                  )
-                                                );
-                                                return;
-                                              }
-                                              
-                                              context.read<CartModel>().add(toy.id);
-                                              
-                                              // Show success message
-                                              ScaffoldMessenger.of(context).showSnackBar(
-                                                SnackBar(
-                                                  content: Text('${toy.name} added to cart'),
-                                                  backgroundColor: AppTheme.success,
-                                                  behavior: SnackBarBehavior.floating,
-                                                  action: SnackBarAction(
-                                                    label: 'VIEW CART',
-                                                    textColor: Colors.white,
-                                                    onPressed: () {
-                                                      Navigator.push(
-                                                        context,
-                                                        MaterialPageRoute(builder: (_) => const CartScreen()),
-                                                      );
-                                                    },
-                                                  ),
-                                                )
-                                              );
+                                            onPressed: () async {
+                                              await _rentNow(context, toy);
                                             },
-                                            icon: const Icon(Icons.shopping_cart, size: 16),
-                                            label: const Text('Add to Cart'),
+                                            icon: const Icon(Icons.shopping_bag, size: 16),
+                                            label: const Text('Rent Now'),
                                             style: ElevatedButton.styleFrom(
                                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                               shape: RoundedRectangleBorder(
@@ -323,6 +290,216 @@ class WishlistScreen extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+
+  Future<void> _rentNow(BuildContext context, Toy toy) async {
+    final session = context.read<SessionModel>();
+    final supa = SupabaseService();
+
+    if (toy.stock <= 0) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Toy is out of stock')),
+        );
+      }
+      return;
+    }
+
+    // Ensure user is logged in
+    if (session.uid == null) {
+      if (context.mounted) {
+        final result = await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PhoneAuthScreen(returnToCaller: true)),
+        );
+        if (result != true) return; // User cancelled login
+      }
+    }
+
+    // Check 3-toy limit
+    try {
+      final userId = session.uid!;
+      final rentalsResponse = await supa.client
+          .from('rental_orders')
+          .select('toy_id')
+          .eq('user_id', userId)
+          .filter('status', 'in', '("pending","confirmed")');
+
+      final currentRentals = rentalsResponse as List;
+      if (currentRentals.length >= 3) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('You can only rent up to 3 toys at a time'),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+        return;
+      }
+    } catch (e) {
+      print('Error checking rental limit: $e');
+    }
+
+    // Show date/time picker dialog
+    if (context.mounted) {
+      final rentalDetails = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (context) => RentalDateTimeDialog(toyName: toy.name),
+      );
+
+      if (rentalDetails == null) return; // User cancelled
+
+      // Create rental order
+      try {
+        await supa.client.from('rental_orders').insert({
+          'user_id': session.uid!,
+          'toy_id': toy.id,
+          'child_name': session.childName ?? 'Not provided',
+          'child_age': 5, // Default
+          'rental_start_date': rentalDetails['start_date'],
+          'rental_end_date': rentalDetails['end_date'],
+          'pickup_time_slot': rentalDetails['time_slot'],
+          'total_amount': toy.price,
+          'status': 'pending',
+        });
+
+        if (context.mounted) {
+          // Remove from wishlist after successful rental
+          context.read<WishlistModel>().remove(toy.id);
+          
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${toy.name} rental request submitted!'),
+              backgroundColor: AppTheme.success,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to create rental: $e')),
+          );
+        }
+      }
+    }
+  }
+}
+
+// Rental Date & Time Picker Dialog
+class RentalDateTimeDialog extends StatefulWidget {
+  final String toyName;
+  const RentalDateTimeDialog({super.key, required this.toyName});
+
+  @override
+  State<RentalDateTimeDialog> createState() => _RentalDateTimeDialogState();
+}
+
+class _RentalDateTimeDialogState extends State<RentalDateTimeDialog> {
+  DateTime? _startDate;
+  DateTime? _endDate;
+  String? _timeSlot;
+
+  final List<String> _timeSlots = [
+    '9:00 AM - 1:00 PM',
+    '3:00 PM - 5:00 PM',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Schedule Rental\n${widget.toyName}', 
+        style: const TextStyle(fontSize: 18)),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Start Date
+            const Text('Pickup Date', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final date = await showDatePicker(
+                  context: context,
+                  initialDate: DateTime.now().add(const Duration(days: 1)),
+                  firstDate: DateTime.now(),
+                  lastDate: DateTime.now().add(const Duration(days: 90)),
+                );
+                if (date != null) {
+                  setState(() => _startDate = date);
+                }
+              },
+              icon: const Icon(Icons.calendar_today),
+              label: Text(_startDate == null 
+                  ? 'Select Pickup Date' 
+                  : DateFormat('MMM dd, yyyy').format(_startDate!)),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+              ),
+            ),
+            
+            const SizedBox(height: 16),
+            
+            // End Date
+            const Text('Return Date', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _startDate == null ? null : () async {
+                final date = await showDatePicker(
+                  context: context,
+                  initialDate: _startDate!.add(const Duration(days: 7)),
+                  firstDate: _startDate!.add(const Duration(days: 1)),
+                  lastDate: _startDate!.add(const Duration(days: 30)),
+                );
+                if (date != null) {
+                  setState(() => _endDate = date);
+                }
+              },
+              icon: const Icon(Icons.calendar_today),
+              label: Text(_endDate == null 
+                  ? 'Select Return Date' 
+                  : DateFormat('MMM dd, yyyy').format(_endDate!)),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+              ),
+            ),
+            
+            const SizedBox(height: 16),
+            
+            // Time Slot
+            const Text('Pickup Time Slot', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            ..._timeSlots.map((slot) => RadioListTile<String>(
+              title: Text(slot),
+              value: slot,
+              groupValue: _timeSlot,
+              onChanged: (value) => setState(() => _timeSlot = value),
+              contentPadding: EdgeInsets.zero,
+            )).toList(),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _startDate == null || _endDate == null || _timeSlot == null
+              ? null
+              : () {
+                  Navigator.pop(context, {
+                    'start_date': _startDate!.toIso8601String(),
+                    'end_date': _endDate!.toIso8601String(),
+                    'time_slot': _timeSlot,
+                  });
+                },
+          child: const Text('Confirm Rental'),
+        ),
+      ],
     );
   }
 }
