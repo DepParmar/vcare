@@ -1,0 +1,328 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
+import 'package:lottie/lottie.dart';
+
+import '../../services/supabase_service.dart';
+import '../../state/wishlist_model.dart';
+import '../../state/cart_model.dart';
+import '../../models/toy.dart';
+import '../../core/app_theme.dart';
+import 'cart_screen.dart';
+
+class WishlistScreen extends StatelessWidget {
+  const WishlistScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final wishlist = context.watch<WishlistModel>();
+    final cart = context.watch<CartModel>();
+    final supabaseService = SupabaseService();
+    
+    if (wishlist.toyIds.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(
+            'My Wishlist',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: AppTheme.primaryColor,
+            ),
+          ),
+          backgroundColor: Colors.white,
+          elevation: 0,
+        ),
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Lottie.network(
+                'https://assets9.lottiefiles.com/temp/lf20_U1CPFF.json',
+                width: 200,
+                height: 200,
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Your wishlist is empty',
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  color: AppTheme.primaryColor,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Add some toys to your wishlist',
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  color: AppTheme.textSecondaryLight,
+                ),
+              ),
+              const SizedBox(height: 30),
+              ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.pop(context);
+                },
+                icon: const Icon(Icons.shopping_bag_outlined),
+                label: const Text('Continue Shopping'),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+            ],
+          ).animate()
+           .fadeIn(duration: 600.ms)
+           .slideY(begin: 20, end: 0, duration: 600.ms, curve: Curves.easeOutQuad),
+        ),
+      );
+    }
+    
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          'My Wishlist',
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: AppTheme.primaryColor,
+          ),
+        ),
+        backgroundColor: Colors.white,
+        elevation: 0,
+        scrolledUnderElevation: 3,
+        shadowColor: AppTheme.primaryColor.withOpacity(0.2),
+        actions: [
+          if (wishlist.toyIds.isNotEmpty) 
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('Clear Wishlist?'),
+                    content: const Text('Are you sure you want to clear your wishlist?'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('CANCEL'),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          wishlist.clear();
+                          Navigator.pop(context);
+                        },
+                        child: Text(
+                          'CLEAR',
+                          style: TextStyle(color: AppTheme.error),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: StreamBuilder<List<Toy>>(
+        stream: supabaseService.watchToys(),
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          
+          final toys = snapshot.data!;
+          final wishlistToys = toys.where((t) => wishlist.toyIds.contains(t.id)).toList();
+          
+          return AnimationLimiter(
+            child: ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: wishlistToys.length,
+              itemBuilder: (_, i) {
+                final toy = wishlistToys[i];
+                
+                return AnimationConfiguration.staggeredList(
+                  position: i,
+                  duration: const Duration(milliseconds: 375),
+                  child: SlideAnimation(
+                    horizontalOffset: 50.0,
+                    child: FadeInAnimation(
+                      child: Card(
+                        elevation: 2,
+                        shadowColor: AppTheme.primaryColor.withOpacity(0.1),
+                        margin: const EdgeInsets.only(bottom: 16),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              Hero(
+                                tag: 'toy-image-${toy.id}',
+                                child: Container(
+                                  width: 80,
+                                  height: 80,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(12),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.grey.withOpacity(0.2),
+                                        spreadRadius: 1,
+                                        blurRadius: 4,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: toy.imageUrl.isEmpty
+                                      ? Container(
+                                          color: AppTheme.backgroundLight,
+                                          child: const Icon(Icons.toys, size: 36),
+                                        )
+                                      : Image.network(toy.imageUrl, fit: BoxFit.cover),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      toy.name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.secondaryColor.withOpacity(0.1),
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: Text(
+                                        '₹${toy.price} / period',
+                                        style: TextStyle(
+                                          color: AppTheme.secondaryColor,
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: toy.stock > 0 
+                                                ? AppTheme.success.withOpacity(0.1) 
+                                                : AppTheme.error.withOpacity(0.1),
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          child: Text(
+                                            toy.stock > 0 ? 'In Stock' : 'Out of Stock',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color: toy.stock > 0 
+                                                  ? AppTheme.success 
+                                                  : AppTheme.error,
+                                            ),
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        if (toy.stock > 0)
+                                          ElevatedButton.icon(
+                                            onPressed: () {
+                                              if (cart.toyIds.length >= 5) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(
+                                                    content: const Text('Maximum 5 items allowed in cart'),
+                                                    backgroundColor: AppTheme.error,
+                                                    behavior: SnackBarBehavior.floating,
+                                                    shape: RoundedRectangleBorder(
+                                                      borderRadius: BorderRadius.circular(10),
+                                                    ),
+                                                  )
+                                                );
+                                                return;
+                                              }
+                                              
+                                              context.read<CartModel>().add(toy.id);
+                                              
+                                              // Show success message
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(
+                                                  content: Text('${toy.name} added to cart'),
+                                                  backgroundColor: AppTheme.success,
+                                                  behavior: SnackBarBehavior.floating,
+                                                  action: SnackBarAction(
+                                                    label: 'VIEW CART',
+                                                    textColor: Colors.white,
+                                                    onPressed: () {
+                                                      Navigator.push(
+                                                        context,
+                                                        MaterialPageRoute(builder: (_) => const CartScreen()),
+                                                      );
+                                                    },
+                                                  ),
+                                                )
+                                              );
+                                            },
+                                            icon: const Icon(Icons.shopping_cart, size: 16),
+                                            label: const Text('Add to Cart'),
+                                            style: ElevatedButton.styleFrom(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.circular(12),
+                                              ),
+                                              backgroundColor: AppTheme.primaryColor,
+                                              foregroundColor: Colors.white,
+                                              minimumSize: Size.zero,
+                                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                icon: Icon(
+                                  Icons.favorite,
+                                  color: AppTheme.accentColor,
+                                ),
+                                onPressed: () {
+                                  wishlist.remove(toy.id);
+                                  
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('${toy.name} removed from wishlist'),
+                                      behavior: SnackBarBehavior.floating,
+                                      action: SnackBarAction(
+                                        label: 'UNDO',
+                                        onPressed: () => wishlist.add(toy.id),
+                                      ),
+                                    )
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
+}

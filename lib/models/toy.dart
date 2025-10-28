@@ -6,6 +6,8 @@ class Toy {
   final String imageUrl;
   final int stock;
   final String category;
+  final int ageMin;
+  final int ageMax;
 
   Toy({
     required this.id,
@@ -15,6 +17,8 @@ class Toy {
     required this.imageUrl,
     required this.stock,
     this.category = 'General',
+    this.ageMin = 0,
+    this.ageMax = 12,
   });
 
   factory Toy.fromMap(String id, Map<String, dynamic> data) => Toy(
@@ -22,17 +26,21 @@ class Toy {
         name: data['name'] ?? '',
         description: data['description'] ?? '',
         price: (data['price'] ?? 0) as int,
-        imageUrl: data['imageUrl'] ?? '',
+        imageUrl: data['image_url'] ?? '', // snake_case from database
         stock: (data['stock'] ?? 0) as int,
         category: data['category'] ?? 'General',
+        ageMin: (data['age_min'] ?? 0) as int, // snake_case from database
+        ageMax: (data['age_max'] ?? 12) as int, // snake_case from database
       );
 
   Map<String, dynamic> toMap() => {
         'name': name,
         'description': description,
         'price': price,
-        'imageUrl': imageUrl,
+        'image_url': imageUrl, // snake_case for database
         'stock': stock,
         'category': category,
+        'age_min': ageMin, // snake_case for database
+        'age_max': ageMax, // snake_case for database
       };
 }

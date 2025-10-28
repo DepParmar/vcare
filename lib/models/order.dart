@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class RentalOrder {
   final String id;
   final String userId;
@@ -7,8 +5,8 @@ class RentalOrder {
   final String phone;
   final List<String> toyIds;
   final String status;
-  final Timestamp createdAt;
-  final Timestamp? pickupDate;
+  final DateTime createdAt;
+  final DateTime? pickupDate;
   final bool notifyWhenAvailable;
 
   RentalOrder({
@@ -25,24 +23,32 @@ class RentalOrder {
 
   factory RentalOrder.fromMap(String id, Map<String, dynamic> data) => RentalOrder(
         id: id,
-        userId: data['userId'] ?? '',
-        childName: data['childName'] ?? '',
+        userId: data['user_id'] ?? '', // snake_case from database
+        childName: data['child_name'] ?? '', // snake_case from database
         phone: data['phone'] ?? '',
-        toyIds: List<String>.from(data['toyIds'] ?? []),
+        toyIds: List<String>.from(data['toy_ids'] ?? []), // snake_case from database
         status: data['status'] ?? 'pending',
-        createdAt: data['createdAt'] ?? Timestamp.now(),
-        pickupDate: data['pickupDate'],
-        notifyWhenAvailable: data['notifyWhenAvailable'] ?? false,
+        createdAt: data['created_at'] != null // snake_case from database
+            ? (data['created_at'] is DateTime 
+                ? data['created_at'] 
+                : DateTime.parse(data['created_at'])) 
+            : DateTime.now(),
+        pickupDate: data['pickup_date'] != null // snake_case from database
+            ? (data['pickup_date'] is DateTime 
+                ? data['pickup_date'] 
+                : DateTime.parse(data['pickup_date']))
+            : null,
+        notifyWhenAvailable: data['notify_when_available'] ?? false, // snake_case from database
       );
 
   Map<String, dynamic> toMap() => {
-        'userId': userId,
-        'childName': childName,
+        'user_id': userId, // snake_case for database
+        'child_name': childName, // snake_case for database
         'phone': phone,
-        'toyIds': toyIds,
+        'toy_ids': toyIds, // snake_case for database
         'status': status,
-        'createdAt': createdAt,
-        'pickupDate': pickupDate,
-        'notifyWhenAvailable': notifyWhenAvailable,
+        'created_at': createdAt.toIso8601String(), // snake_case for database
+        'pickup_date': pickupDate?.toIso8601String(), // snake_case for database
+        'notify_when_available': notifyWhenAvailable, // snake_case for database
       };
 }

@@ -178,7 +178,7 @@ class SupabaseToyRepository implements ToyRepository {
           .eq('id', id)
           .single();
       
-      if (response != null && response['image_url'] != null && response['image_url'].isNotEmpty) {
+      if (response['image_url'] != null && response['image_url'].isNotEmpty) {
         try {
           // Extract the file name from the URL
           final uri = Uri.parse(response['image_url']);
@@ -217,8 +217,6 @@ class SupabaseToyRepository implements ToyRepository {
           .select()
           .eq('id', id)
           .single();
-      
-      if (response == null) return Result.success(null);
       
       return Result.success(Toy.fromMap(id, {
         'name': response['name'],

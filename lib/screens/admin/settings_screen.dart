@@ -20,7 +20,16 @@ class SettingsScreen extends StatelessWidget {
         const Text('Payments: Offline at clinic pickup'),
         const Text('Data retention: 6 months for rentals'),
         const Spacer(),
-        Center(child: ElevatedButton.icon(onPressed: () async { await AuthService().signOut(); if (Navigator.canPop(context)) Navigator.pop(context); }, icon: const Icon(Icons.logout), label: const Text('Logout')))
+        Center(child: ElevatedButton.icon(
+          onPressed: () async { 
+            await AuthService().signOut(); 
+            if (context.mounted && Navigator.canPop(context)) {
+              Navigator.pop(context);
+            }
+          }, 
+          icon: const Icon(Icons.logout), 
+          label: const Text('Logout')
+        ))
       ])),
     );
   }

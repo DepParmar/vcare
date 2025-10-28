@@ -5,7 +5,8 @@ import '../services/supabase_service.dart';
 class SessionModel extends ChangeNotifier {
   String? uid;
   String? email;
-  String? childName;
+  String? phone;
+  String? childName; // Note: This is stored in orders, not users table
   bool acceptedDisclaimer = false;
   
   // Supabase service for auth state changes
@@ -15,19 +16,30 @@ class SessionModel extends ChangeNotifier {
   SessionModel() {
     _supabaseService.onAuthStateChange.listen(_handleAuthStateChange);
     
-    // Initialize with current user if available
+    // Initialize with current user if available (persisted session)
     final currentUser = _supabaseService.currentUser;
     if (currentUser != null) {
+      debugPrint('Session: Restoring persisted session for user: ${currentUser.email}');
       _loadUserData(currentUser);
     }
   }
   
   // Handle auth state changes
   void _handleAuthStateChange(AuthState state) {
+    debugPrint('Session: Auth state changed: ${state.event}');
+    
     if (state.event == AuthChangeEvent.signedIn) {
+      debugPrint('Session: User signed in');
       _loadUserData(state.session?.user);
     } else if (state.event == AuthChangeEvent.signedOut) {
+      debugPrint('Session: User signed out');
       clear();
+    } else if (state.event == AuthChangeEvent.tokenRefreshed) {
+      debugPrint('Session: Token refreshed - keeping user logged in');
+      // User stays logged in, just token refreshed
+    } else if (state.event == AuthChangeEvent.initialSession) {
+      debugPrint('Session: Initial session restored');
+      _loadUserData(state.session?.user);
     }
   }
   
@@ -41,12 +53,11 @@ class SessionModel extends ChangeNotifier {
     try {
       final userData = await _supabaseService.client
           .from('users')
-          .select('child_name, accepted_disclaimer')
+          .select('accepted_disclaimer')
           .eq('id', user.id)
           .maybeSingle();
       
       if (userData != null) {
-        childName = userData['child_name'];
         acceptedDisclaimer = userData['accepted_disclaimer'] ?? false;
       }
       
@@ -56,9 +67,10 @@ class SessionModel extends ChangeNotifier {
     }
   }
 
-  void setUser({required String uid, String? email, String? childName}) {
+  void setUser({required String uid, String? email, String? phone, String? childName}) {
     this.uid = uid;
     this.email = email;
+    this.phone = phone;
     this.childName = childName;
     notifyListeners();
   }
@@ -82,7 +94,8 @@ class SessionModel extends ChangeNotifier {
   void clear() {
     uid = null;
     email = null;
-    childName = null;
+    phone = null;
+    childName = null; // Keep in session for convenience
     acceptedDisclaimer = false;
     notifyListeners();
   }

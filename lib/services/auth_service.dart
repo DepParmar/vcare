@@ -45,21 +45,29 @@ class AuthService {
       final user = response.user;
       if (user != null) {
         // Check if user profile exists, if not create it
-        final result = await _supabaseService.client
-            .from('users')
-            .select()
-            .eq('id', user.id)
-            .single();
-        
-        if (result == null) {
+        try {
           await _supabaseService.client
               .from('users')
-              .insert({
-                'id': user.id,
-                'email': user.email,
-                'role': 'user',
-                'accepted_disclaimer': false,
-              });
+              .select()
+              .eq('id', user.id)
+              .single();
+          // User exists, no need to create a new profile
+        } catch (e) {
+          // No record found or other error - create a new user profile
+          if (e is PostgrestException && e.code == 'PGRST116') {
+            // This is the "No rows returned" error code
+            await _supabaseService.client
+                .from('users')
+                .insert({
+                  'id': user.id,
+                  'email': user.email,
+                  'role': 'user',
+                  'accepted_disclaimer': false,
+                });
+          } else {
+            // Log other errors but don't block the sign-in process
+            print('Error checking user profile: $e');
+          }
         }
       }
       
