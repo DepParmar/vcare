@@ -234,17 +234,36 @@ class SupabaseToyRepository implements ToyRepository {
   /// Uploads an image to Supabase Storage and returns the public URL
   Future<Result<String>> _uploadImage(File imageFile) async {
     try {
+      print('🖼️ Processing image: ${imageFile.path}');
+      
       // Read the file as bytes
-      final bytes = await imageFile.readAsBytes();
+      var bytes = await imageFile.readAsBytes();
+      print('📊 Original image size: ${bytes.length} bytes (${(bytes.length / 1024 / 1024).toStringAsFixed(2)} MB)');
+      
+      // If image is large, try to compress it
+      if (bytes.length > 5 * 1024 * 1024) { // > 5MB
+        print('⚠️ Image is large, attempting compression...');
+        try {
+          // Try importing flutter_image_compress if available
+          // For now, at least warn the user
+          print('⚠️ Image exceeds 5MB. Consider compressing before upload.');
+        } catch (e) {
+          print('Note: Could not compress, uploading original');
+        }
+      }
       
       // Generate a unique file name
       final fileName = '${DateTime.now().millisecondsSinceEpoch}_${path.basename(imageFile.path)}';
       
+      print('💾 Generated filename: $fileName');
+      
       // Upload the file
       return await _uploadBytes(bytes, fileName);
     } catch (e) {
+      final errorMsg = 'Failed to process image file: $e';
+      print('❌ Error: $errorMsg');
       return Result.failure(AppError.server(
-        'Failed to process image file',
+        errorMsg,
         originalError: e,
       ));
     }
@@ -253,24 +272,45 @@ class SupabaseToyRepository implements ToyRepository {
   /// Uploads bytes to Supabase Storage and returns the public URL
   Future<Result<String>> _uploadBytes(Uint8List bytes, String fileName) async {
     try {
-      // Upload the bytes
-      await _supabaseService.storage
-          .from(_storageBucket)
-          .uploadBinary(
-            fileName,
-            bytes,
-            fileOptions: const FileOptions(contentType: 'image/jpeg'),
-          );
+      print('🖼️ Starting image upload: $fileName (${bytes.length} bytes)');
+      
+      // Validate bytes
+      if (bytes.isEmpty) {
+        return Result.failure(AppError.server(
+          'Image file is empty',
+          originalError: 'Bytes length is 0',
+        ));
+      }
+      
+      print('🖼️ Uploading to bucket: $_storageBucket');
+      
+      // Upload the bytes with error details
+      try {
+        await _supabaseService.storage
+            .from(_storageBucket)
+            .uploadBinary(
+              fileName,
+              bytes,
+              fileOptions: const FileOptions(contentType: 'image/jpeg'),
+            );
+        print('✅ Upload successful: $fileName');
+      } catch (uploadError) {
+        print('❌ Upload failed: $uploadError');
+        throw uploadError;
+      }
       
       // Get the public URL
       final url = _supabaseService.storage
           .from(_storageBucket)
           .getPublicUrl(fileName);
       
+      print('🔗 Generated URL: $url');
       return Result.success(url);
     } catch (e) {
+      final errorMsg = 'Failed to upload image bytes: $e';
+      print('❌ Error: $errorMsg');
       return Result.failure(AppError.server(
-        'Failed to upload image bytes',
+        errorMsg,
         originalError: e,
       ));
     }

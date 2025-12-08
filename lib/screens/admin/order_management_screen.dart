@@ -329,6 +329,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Order Management'),
+        automaticallyImplyLeading: false, // Remove back button (accessed via bottom nav)
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -455,6 +456,79 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                           return Card(
                             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                             child: ListTile(
+                              // 🖼️ Add toy image as leading
+                              leading: FutureBuilder<List<Map<String, dynamic>>>(
+                                future: _supabaseService.getToysByIds(order.toyIds),
+                                builder: (context, snapshot) {
+                                  if (snapshot.hasData && snapshot.data!.isNotEmpty) {
+                                    final toy = snapshot.data!.first;
+                                    String? imageUrl;
+                                    
+                                    // Parse image_url (format: "url1||url2||url3" or single url)
+                                    if (toy['image_url'] != null) {
+                                      final urls = (toy['image_url'] as String).split('||');
+                                      imageUrl = urls.first.trim();
+                                    }
+                                    
+                                    if (imageUrl != null && imageUrl.isNotEmpty) {
+                                      return Container(
+                                        width: 50,
+                                        height: 50,
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: Colors.grey.shade300,
+                                            width: 1,
+                                          ),
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(8),
+                                          child: Image.network(
+                                            imageUrl,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (context, error, stackTrace) {
+                                              return Container(
+                                                color: Colors.grey.shade200,
+                                                child: Icon(
+                                                  Icons.toys,
+                                                  color: Colors.grey.shade400,
+                                                ),
+                                              );
+                                            },
+                                            loadingBuilder: (context, child, progress) {
+                                              if (progress == null) return child;
+                                              return Container(
+                                                color: Colors.grey.shade200,
+                                                child: const Center(
+                                                  child: SizedBox(
+                                                    width: 20,
+                                                    height: 20,
+                                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                  
+                                  // Fallback icon
+                                  return Container(
+                                    width: 50,
+                                    height: 50,
+                                    decoration: BoxDecoration(
+                                      color: Colors.grey.shade200,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Icon(
+                                      Icons.toys,
+                                      color: Colors.grey.shade400,
+                                    ),
+                                  );
+                                },
+                              ),
                               title: Text(
                                 'Order #${order.id.substring(0, 8)}...',
                                 style: const TextStyle(fontWeight: FontWeight.bold),

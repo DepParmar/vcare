@@ -7,13 +7,24 @@ import 'package:lottie/lottie.dart';
 import 'package:uuid/uuid.dart';
 import '../../services/supabase_service.dart';
 import '../../services/twilio_service.dart';
+import '../../services/auth_service.dart';
 import '../../state/session_model.dart';
 import '../../core/app_theme.dart';
 import 'shop_screen.dart';
 
 class PhoneAuthScreen extends StatefulWidget {
   final bool returnToCaller;
-  const PhoneAuthScreen({super.key, this.returnToCaller = false});
+  final Map<String, dynamic>? rentalDetails;
+  final String? toyId;
+  final double? toyPrice;
+  
+  const PhoneAuthScreen({
+    super.key,
+    this.returnToCaller = false,
+    this.rentalDetails,
+    this.toyId,
+    this.toyPrice,
+  });
 
   @override
   State<PhoneAuthScreen> createState() => _PhoneAuthScreenState();
@@ -21,13 +32,14 @@ class PhoneAuthScreen extends StatefulWidget {
 
 class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   final _phoneController = TextEditingController();
-  final _childNameController = TextEditingController();
   final _otpController = TextEditingController();
   
   bool _isVerifying = false;
   bool _isVerified = false;
   bool _codeSent = false;
+  bool _checkingDevice = true;
   String _errorMessage = '';
+  String _displayPhone = ''; // Store phone for display after OTP sent
   
   // Resend OTP timer
   int _resendTimer = 0;
@@ -40,12 +52,64 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   final _phoneRegex = RegExp(r'^\d{10}$');
   
   @override
+  void initState() {
+    super.initState();
+    _checkDeviceAuthorization();
+  }
+  
+  @override
   void dispose() {
     _timer?.cancel();
     _phoneController.dispose();
-    _childNameController.dispose();
     _otpController.dispose();
     super.dispose();
+  }
+  
+  Future<void> _checkDeviceAuthorization() async {
+    try {
+      // Check if device is already authorized
+      final authService = AuthService(supabaseService: _supabaseService);
+      final userData = await authService.checkDeviceAuthorization();
+      
+      if (userData != null && mounted) {
+        // Device is authorized, check user status
+        final status = userData['status'] ?? 'pending';
+        
+        if (status == 'active') {
+          // User is active, auto-login
+          final sessionModel = Provider.of<SessionModel>(context, listen: false);
+          sessionModel.setUser(
+            uid: userData['id'],
+            email: userData['email'],
+            phone: userData['phone'],
+            childName: userData['full_name'] ?? 'User',
+          );
+          
+          // Navigate to shop
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (_) => const ShopScreen()),
+          );
+          return;
+        } else {
+          // User exists but not active
+          setState(() {
+            _errorMessage = status == 'pending' 
+                ? 'Your account is pending deposit confirmation. Please contact admin.'
+                : status == 'deposit_paid'
+                ? 'Your deposit is confirmed. Waiting for admin to activate your account.'
+                : 'Your account is blocked. Please contact admin.';
+            _checkingDevice = false;
+          });
+          return;
+        }
+      }
+    } catch (e) {
+      print('Error checking device authorization: $e');
+    }
+    
+    // No authorization found, proceed with normal login
+    setState(() => _checkingDevice = false);
   }
   
   void _startResendTimer() {
@@ -61,12 +125,19 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   }
   
   Future<void> _sendOtp() async {
-    if (_childNameController.text.isEmpty) {
-      setState(() => _errorMessage = "Please enter your child's name");
+    // Get phone from rental details if available, otherwise use controller
+    final phone = widget.rentalDetails?['phone'] ?? _phoneController.text;
+    if (phone.isEmpty) {
+      setState(() => _errorMessage = 'Please enter a phone number');
       return;
     }
     
-    if (!_phoneRegex.hasMatch(_phoneController.text)) {
+    if (phone.isEmpty) {
+      setState(() => _errorMessage = 'Please enter a valid 10-digit phone number');
+      return;
+    }
+    
+    if (!_phoneRegex.hasMatch(phone)) {
       setState(() => _errorMessage = 'Please enter a valid 10-digit phone number');
       return;
     }
@@ -77,13 +148,14 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     });
     
     try {
-      // Send OTP via Twilio SMS
-      final success = await _twilioService.sendOTP(_phoneController.text);
+      // Send OTP via Twilio SMS (use phone variable, not controller)
+      final success = await _twilioService.sendOTP(phone);
       
       if (success) {
         setState(() {
           _codeSent = true;
           _isVerifying = false;
+          _displayPhone = phone; // Store phone for display
         });
         
         // Start the resend timer
@@ -93,7 +165,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('OTP sent to +91 ${_phoneController.text}'),
+              content: Text('OTP sent to +91 $phone'),
               backgroundColor: Colors.green,
               behavior: SnackBarBehavior.floating,
             ),
@@ -119,6 +191,9 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
       return;
     }
     
+    // Get phone from rental details if available
+    final phone = widget.rentalDetails?['phone'] ?? _phoneController.text;
+    
     setState(() {
       _errorMessage = '';
       _isVerifying = true;
@@ -126,9 +201,9 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
     
     try {
       // Verify OTP with Twilio service
-      final isValid = _twilioService.verifyOTP(_phoneController.text, _otpController.text);
+      final isValid = _twilioService.verifyOTP(phone, _otpController.text);
       
-      print('📱 OTP Verification: Phone=${_phoneController.text}, OTP=${_otpController.text}, Valid=$isValid');
+      print('📱 OTP Verification: Phone=$phone, OTP=${_otpController.text}, Valid=$isValid');
       
       if (!isValid) {
         setState(() {
@@ -139,7 +214,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
       }
       
       // OTP is valid - now authenticate with Supabase using email
-      final phoneEmail = '${_phoneController.text}@phone.vcare.app';
+      final phoneEmail = '${phone}@phone.vcare.app';
       
       // We need to auto-verify since we already verified via Twilio
       // For simplicity, we'll create the user session directly
@@ -149,14 +224,106 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
       print('👤 User ID: $userId');
       
       if (userId != null) {
-        // Set session user
+        // Save device token
+        final authService = AuthService(supabaseService: _supabaseService);
+        await authService.saveDeviceToken(userId);
+        
+        // Check user status
+        final userStatus = await authService.getUserStatus(userId);
+        
+        if (userStatus != 'active') {
+          setState(() {
+            _errorMessage = userStatus == 'pending' 
+                ? 'Your account is pending deposit confirmation. Please contact admin.'
+                : userStatus == 'deposit_paid'
+                ? 'Your deposit is confirmed. Waiting for admin to activate your account.'
+                : 'Your account is blocked. Please contact admin.';
+            _isVerifying = false;
+          });
+          return;
+        }
+        
+        // Set session user with phone as childName (will be updated if user provides one later)
         final sessionModel = Provider.of<SessionModel>(context, listen: false);
         sessionModel.setUser(
           uid: userId,
           email: phoneEmail,
-          phone: _phoneController.text,
-          childName: _childNameController.text,
+          phone: phone,
+          childName: 'User',  // Default - will be stored properly if needed
         );
+        
+        // ✨ NOW: Create rental order AFTER OTP verification and user session set
+        bool rentalCreated = false;
+        if (widget.rentalDetails != null && widget.toyId != null) {
+          try {
+            print('💾 Creating rental order with OTP-verified user...');
+            
+            // Check if user has deposit
+            final userDeposit = await _supabaseService.client
+                .from('users')
+                .select('deposit_amount')
+                .eq('id', userId)
+                .single();
+            
+            final depositAmount = (userDeposit['deposit_amount'] ?? 0) as int;
+            if (depositAmount <= 0) {
+              print('⚠️ User has no deposit');
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Please add a deposit to rent toys'),
+                    backgroundColor: Colors.orange,
+                  ),
+                );
+              }
+              setState(() => _isVerifying = false);
+              return;
+            }
+            
+            // Check 3-toy limit first
+            final rows = await _supabaseService.client
+                .from('rental_orders')
+                .select('toy_id')
+                .filter('status', 'in', '("pending","confirmed")')
+                .eq('user_id', userId);
+            
+            final currentRentals = rows as List;
+            if (currentRentals.length >= 3) {
+              print('⚠️ User already has 3 active rentals');
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('You can only rent up to 3 toys at a time'),
+                    backgroundColor: Colors.orange,
+                  ),
+                );
+              }
+              setState(() => _isVerifying = false);
+              return;
+            }
+            
+            // Create rental order with complete details
+            // Use phone from verified phone auth since child_name and phone are no longer in rentalDetails
+            await _supabaseService.client.from('rental_orders').insert({
+              'user_id': userId,
+              'toy_id': widget.toyId,
+              'child_name': 'User',
+              'phone': phone,
+              'rental_start_date': widget.rentalDetails!['start_date'],
+              'rental_end_date': widget.rentalDetails!['end_date'],
+              'pickup_time_slot': '${widget.rentalDetails!['pickup_time']} to ${widget.rentalDetails!['return_time']}',
+              'total_amount': widget.toyPrice,
+              'status': 'pending',
+            });
+            
+            print('✅ Rental order created successfully!');
+            rentalCreated = true;
+          } catch (e) {
+            print('❌ Error creating rental: $e');
+            // Continue with OTP verification even if rental creation fails
+            // User can retry from My Orders
+          }
+        }
         
         setState(() {
           _isVerified = true;
@@ -169,7 +336,12 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
         await Future.delayed(const Duration(seconds: 1));
         if (mounted) {
           if (widget.returnToCaller) {
-            Navigator.pop(context, true);
+            // Return with success info including rental creation status
+            Navigator.pop(context, {
+              'success': true,
+              'userId': userId,
+              'rentalCreated': rentalCreated,
+            });
           } else {
             Navigator.pushReplacement(
               context,
@@ -222,8 +394,8 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
       final newUserData = {
         'id': userId,
         'email': email,
-        'full_name': _childNameController.text.isEmpty ? 'User' : _childNameController.text,
-        'phone': _phoneController.text,
+        'full_name': 'User',  // Default - can be updated later
+        'phone': _phoneController.text,  // Use phone from auth screen
       };
       
       print('💾 Inserting user data: $newUserData');
@@ -312,7 +484,19 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
       body: SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.all(20.0),
-          child: _isVerified 
+          child: _checkingDevice
+              ? const Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(height: 100),
+                      CircularProgressIndicator(),
+                      SizedBox(height: 20),
+                      Text('Checking device authorization...'),
+                    ],
+                  ),
+                )
+              : _isVerified 
               ? _buildSuccessAnimation()
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -361,7 +545,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                     Center(
                       child: Text(
                         !_codeSent
-                            ? "Enter your child's name and phone number"
+                            ? "Enter your phone number"
                             : 'Enter the 6-digit code sent to your phone',
                         style: TextStyle(
                           fontSize: 16,
@@ -397,27 +581,6 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                     
                     if (_errorMessage.isNotEmpty) const SizedBox(height: 20),
                     
-                    // Child name field (visible only in the first step)
-                    if (!_codeSent)
-                      TextField(
-                        controller: _childNameController,
-                        decoration: InputDecoration(
-                          labelText: "Child's Name",
-                          hintText: "Enter your child's name",
-                          prefixIcon: const Icon(Icons.child_care),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide(color: AppTheme.primaryColor.withOpacity(0.3)),
-                          ),
-                        ),
-                        textInputAction: TextInputAction.next,
-                      ),
-                    
-                    if (!_codeSent) const SizedBox(height: 20),
-                    
                     // Phone field (visible only in the first step)
                     if (!_codeSent)
                       TextField(
@@ -448,7 +611,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Sent to: +91 ${_phoneController.text}',
+                            'Sent to: +91 $_displayPhone',
                             style: TextStyle(
                               fontWeight: FontWeight.w500,
                               color: AppTheme.textSecondaryLight,

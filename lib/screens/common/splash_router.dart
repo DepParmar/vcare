@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:lottie/lottie.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../../core/app_theme.dart';
 import '../../services/supabase_service.dart';
 import '../../state/session_model.dart';
 import '../user/shop_screen.dart';
@@ -109,8 +107,8 @@ class _SplashRouterState extends State<SplashRouter> with SingleTickerProviderSt
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  AppTheme.primaryColor.withOpacity(0.8),
-                  AppTheme.secondaryColor.withOpacity(0.6),
+                  const Color(0xFF87CEEB), // Light sky blue
+                  Colors.white,
                 ],
               ),
             ),
@@ -119,15 +117,16 @@ class _SplashRouterState extends State<SplashRouter> with SingleTickerProviderSt
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-              // App Logo with animation
+              // App Logo with animation (bigger size)
               Image.asset(
                 'assets/logo.png',
-                width: 180,
-                height: 180,
+                width: 220,
+                height: 220,
+                fit: BoxFit.contain,
               )
               .animate(controller: _animationController)
               .scale(
-                begin: const Offset(0.6, 0.6),
+                begin: const Offset(0.5, 0.5),
                 end: const Offset(1.0, 1.0),
                 curve: Curves.easeOutBack,
                 duration: 1200.ms,
@@ -135,47 +134,8 @@ class _SplashRouterState extends State<SplashRouter> with SingleTickerProviderSt
               .then()
               .shimmer(
                 duration: 1800.ms,
-                color: Colors.white.withOpacity(0.8),
+                color: Colors.white.withOpacity(0.9),
               ),
-              
-              const SizedBox(height: 30),
-              
-              // App Name
-              Text(
-                'V Care',
-                style: Theme.of(context).textTheme.displayMedium?.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              )
-              .animate(controller: _animationController)
-              .fadeIn(delay: 300.ms, duration: 800.ms)
-              .slide(begin: const Offset(0, 20), end: const Offset(0, 0), curve: Curves.easeOutQuad),
-              
-              const SizedBox(height: 10),
-              
-              // Tagline
-              Text(
-                'Toy Rental Service',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  color: Colors.white.withOpacity(0.9),
-                ),
-              )
-              .animate(controller: _animationController)
-              .fadeIn(delay: 600.ms, duration: 800.ms)
-              .slide(begin: const Offset(0, 20), end: const Offset(0, 0), curve: Curves.easeOutQuad),
-              
-              const SizedBox(height: 60),
-              
-              // Loading animation
-              SizedBox(
-                width: 80,
-                height: 80,
-                child: Lottie.network(
-                  'https://assets5.lottiefiles.com/packages/lf20_usmfx6bp.json',
-                ),
-              ).animate(controller: _animationController)
-                .fadeIn(delay: 900.ms, duration: 600.ms),
                   ],
                 ),
               ),

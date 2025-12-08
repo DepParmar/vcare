@@ -1,9 +1,14 @@
+import 'dart:io';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../services/supabase_service.dart';
 
 /// Service for handling authentication
 class AuthService {
   final SupabaseService _supabaseService;
+  final _storage = const FlutterSecureStorage();
+  final _deviceInfo = DeviceInfoPlugin();
   
   /// Creates a new instance of [AuthService]
   AuthService({SupabaseService? supabaseService})
@@ -83,8 +88,96 @@ class AuthService {
     return await _supabaseService.signInWithEmailAndPassword(email, password);
   }
 
+  /// Get device ID for device tracking
+  Future<String?> getDeviceId() async {
+    try {
+      if (Platform.isAndroid) {
+        final androidInfo = await _deviceInfo.androidInfo;
+        return androidInfo.id;
+      } else if (Platform.isIOS) {
+        final iosInfo = await _deviceInfo.iosInfo;
+        return iosInfo.identifierForVendor;
+      }
+    } catch (e) {
+      print('Error getting device ID: $e');
+    }
+    return null;
+  }
+
+  /// Save device token for current user
+  Future<void> saveDeviceToken(String userId) async {
+    try {
+      final deviceId = await getDeviceId();
+      if (deviceId != null) {
+        await _supabaseService.client
+            .from('users')
+            .update({
+              'device_token': deviceId,
+              'last_login': DateTime.now().toIso8601String(),
+            })
+            .eq('id', userId);
+        
+        // Save locally
+        await _storage.write(key: 'device_token', value: deviceId);
+        await _storage.write(key: 'user_id', value: userId);
+      }
+    } catch (e) {
+      print('Error saving device token: $e');
+    }
+  }
+
+  /// Check if current device is authorized (no OTP needed)
+  Future<Map<String, dynamic>?> checkDeviceAuthorization() async {
+    try {
+      final deviceId = await getDeviceId();
+      final savedUserId = await _storage.read(key: 'user_id');
+      final savedToken = await _storage.read(key: 'device_token');
+
+      if (deviceId != null && savedUserId != null && savedToken == deviceId) {
+        // Verify with server
+        final response = await _supabaseService.client
+            .from('users')
+            .select()
+            .eq('id', savedUserId)
+            .eq('device_token', deviceId)
+            .single();
+
+        // Update last login
+        await _supabaseService.client
+            .from('users')
+            .update({'last_login': DateTime.now().toIso8601String()})
+            .eq('id', savedUserId);
+        
+        return response;
+      }
+    } catch (e) {
+      print('Error checking device authorization: $e');
+    }
+    return null;
+  }
+
+  /// Check user status before allowing access
+  Future<String> getUserStatus(String userId) async {
+    try {
+      final response = await _supabaseService.client
+          .from('users')
+          .select('status')
+          .eq('id', userId)
+          .single();
+      
+      return response['status'] ?? 'pending';
+    } catch (e) {
+      print('Error getting user status: $e');
+      return 'pending';
+    }
+  }
+
   /// Sign out
-  Future<void> signOut() => _supabaseService.signOut();
+  Future<void> signOut() async {
+    await _storage.delete(key: 'device_token');
+    await _storage.delete(key: 'user_id');
+    await _supabaseService.signOut();
+  }
   
   /// Get the current user
   User? get currentUser => _supabaseService.currentUser;

@@ -15,6 +15,7 @@ import '../../core/app_theme.dart';
 import 'wishlist_screen.dart';
 import 'phone_auth_screen.dart';
 import 'my_orders_screen.dart';
+import 'rental_details_screen.dart';
 import '../admin/admin_login_screen.dart';
 
 class ShopScreen extends StatefulWidget {
@@ -187,27 +188,7 @@ class _ShopScreenState extends State<ShopScreen> {
                           },
                         ),
                       ),
-                      if (t.stock <= 0)
-                        Container(
-                          color: Colors.black.withOpacity(0.7),
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: AppTheme.error,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: const Text(
-                                'Out of Stock',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+
                     ],
                   ),
                 ),
@@ -227,7 +208,7 @@ class _ShopScreenState extends State<ShopScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '₹${t.price} / rental',
+                        '₹${t.price} per rental',
                         style: TextStyle(
                           color: AppTheme.secondaryColor,
                           fontWeight: FontWeight.w600,
@@ -238,14 +219,14 @@ class _ShopScreenState extends State<ShopScreen> {
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
-                          onPressed: t.stock <= 0 ? null : () async {
+                          onPressed: () async {
                             // Rent Now flow: directly create a rental order for this toy
                             await _rentNow(context, t);
                           },
                           icon: const Icon(Icons.shopping_bag, size: 16),
                           label: const Text('Rent Now'),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: t.stock <= 0 ? Colors.grey : AppTheme.primaryColor,
+                            backgroundColor: AppTheme.primaryColor,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             shape: RoundedRectangleBorder(
@@ -269,70 +250,157 @@ class _ShopScreenState extends State<ShopScreen> {
     final session = context.read<SessionModel>();
     final supa = SupabaseService();
 
-    if (toy.stock <= 0) {
+    // Check if user is logged in and their status
+    if (session.uid != null) {
+      try {
+        final userData = await supa.client
+            .from('users')
+            .select('status')
+            .eq('id', session.uid!)
+            .single();
+        
+        final status = userData['status'] ?? 'active';
+        
+        if (status == 'blocked') {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Your account is blocked. Please contact admin.'),
+                backgroundColor: Colors.red,
+              ),
+            );
+          }
+          return;
+        }
+      } catch (e) {
+        print('Error checking user status: $e');
+      }
+    }
+
+    // Step 1: Show full-screen rental details form
+    Map<String, dynamic>? rentalDetails;
+    if (context.mounted) {
+      rentalDetails = await Navigator.push<Map<String, dynamic>?>(
+        context,
+        MaterialPageRoute(
+          builder: (context) => RentalDetailsScreen(
+            toyName: toy.name,
+            toyId: toy.id,
+            toyPrice: toy.price.toDouble(),
+          ),
+        ),
+      );
+
+      if (rentalDetails == null) return; // User cancelled
+    }
+
+    // Step 2: Ensure user is logged in with OTP verification (after date selection)
+    if (session.uid == null) {
+      // Pass rental details and toy info to PhoneAuthScreen
+      // OTP will be verified LAST as part of rental creation
+      final res = await Navigator.push<Map<String, dynamic>?>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PhoneAuthScreen(
+            returnToCaller: true,
+            rentalDetails: rentalDetails,
+            toyId: toy.id,
+            toyPrice: toy.price.toDouble(),
+          ),
+        ),
+      );
+      
+      // Check if rental was successfully created after OTP verification
+      if (res == null || res['success'] != true) {
+        // User cancelled or OTP verification failed, or backed out
+        // Rental details are now stored as pending - show alert
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Rental details saved. Complete from My Orders.'),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+        return;
+      }
+      
+      // Rental was successfully created after OTP verification
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Toy is out of stock')),
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (BuildContext context) {
+            return Dialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.check_circle, size: 72, color: Colors.green),
+                    const SizedBox(height: 16),
+                    const Text('Rental Created', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 12),
+                    Text('${toy.name} rental request has been placed.'),
+                    const SizedBox(height: 8),
+                    const Text('Please pay at pickup.'),
+                    const SizedBox(height: 20),
+                    ElevatedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('OK'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         );
       }
       return;
     }
 
-    // Ensure user is logged in
-    if (session.uid == null) {
-      // push phone auth and return here after login
-      final res = await Navigator.push<bool?>(
-        context,
-        MaterialPageRoute(builder: (_) => const PhoneAuthScreen(returnToCaller: true)),
-      );
-      if (res != true && session.uid == null) {
-        // user didn't complete login
-        return;
-      }
-    }
-
-    // Re-check session
-    if (session.uid == null) return;
-
-    // Check active rented toys count (pending/confirmed)
+    // User is already logged in - skip OTP verification and proceed to rental details
+    // Note: Deposit requirement is shown as a disclaimer in rental details screen
+    
+    // Step 2: Check active rented toys count (pending/confirmed)
     try {
       final rows = await supa.client
           .from('rental_orders')
-          .select('toy_ids')
-          .filter('status', 'in', ['pending', 'confirmed'])
-          .eq('user_id', session.uid!);      int existing = 0;
-      for (final r in (rows as List)) {
-        final list = r['toy_ids'] as List?;
-        if (list != null) existing += list.length;
-      }
+          .select('toy_id')
+          .filter('status', 'in', '("pending","confirmed")')
+          .eq('user_id', session.uid!);
 
-      if (existing >= 3) {
+      final currentRentals = rows as List;
+      if (currentRentals.length >= 3) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('You cannot rent more than 3 toys at a time')),
+            const SnackBar(
+              content: Text('You can only rent up to 3 toys at a time'),
+              backgroundColor: Colors.orange,
+            ),
           );
         }
         return;
       }
 
-      if (existing + 1 > 3) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Renting this toy would exceed your 3-toy limit')),
-          );
-        }
-        return;
-      }
+      // Step 4: Create rental order with complete details (rentalDetails obtained in Step 1)
+      if (rentalDetails == null) return; // Safety check
 
-      // Create rental order
+      // Get child_name and phone from session (user is logged in at this point)
+      final childName = session.childName ?? 'User';
+      final phone = session.phone ?? '';
+
       await supa.client.from('rental_orders').insert({
         'user_id': session.uid,
-        'child_name': session.childName ?? 'Not provided',
-        'phone': session.phone ?? session.email ?? '',
-        'toy_ids': [toy.id],
-        'pickup_date': null,
+        'toy_id': toy.id,
+        'child_name': childName,
+        'phone': phone,
+        'rental_start_date': rentalDetails['start_date'],
+        'rental_end_date': rentalDetails['end_date'],
+        'pickup_time_slot': '${rentalDetails['pickup_time']} to ${rentalDetails['return_time']}',
+        'total_amount': toy.price,
         'status': 'pending',
-        'notify_when_available': false,
       });
 
       if (context.mounted) {
@@ -351,7 +419,9 @@ class _ShopScreenState extends State<ShopScreen> {
                     const SizedBox(height: 16),
                     const Text('Rental Created', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 12),
-                    const Text('Your rental request has been placed. Please pay at pickup.'),
+                    Text('${toy.name} rental request has been placed.'),
+                    const SizedBox(height: 8),
+                    const Text('Please pay at pickup.'),
                     const SizedBox(height: 20),
                     ElevatedButton(
                       onPressed: () => Navigator.of(context).pop(),
@@ -611,22 +681,7 @@ class _ShopScreenState extends State<ShopScreen> {
                                     toy.category,
                                   ),
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: _buildInfoCard(
-                                    Icons.child_care,
-                                    'Age Range',
-                                    '${toy.ageMin}-${toy.ageMax} years',
-                                  ),
-                                ),
                               ],
-                            ),
-                            const SizedBox(height: 12),
-                            _buildInfoCard(
-                              Icons.inventory_2_outlined,
-                              'Stock Available',
-                              toy.stock > 0 ? '${toy.stock} units' : 'Out of stock',
-                              color: toy.stock > 0 ? AppTheme.success : AppTheme.error,
                             ),
                             
                             const SizedBox(height: 20),
@@ -664,15 +719,15 @@ class _ShopScreenState extends State<ShopScreen> {
                             Consumer<CartModel>(
                               builder: (context, cart, child) {
                                 return ElevatedButton.icon(
-                                  onPressed: toy.stock <= 0 ? null : () async {
+                                  onPressed: () async {
                                     // Close the modal and trigger rent now
                                     Navigator.pop(context);
                                     await _rentNow(context, toy);
                                   },
                                   icon: const Icon(Icons.shopping_bag_outlined),
-                                  label: Text(toy.stock <= 0 ? 'Out of Stock' : 'Rent Now'),
+                                  label: const Text('Rent Now'),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: toy.stock <= 0 ? Colors.grey : AppTheme.primaryColor,
+                                    backgroundColor: AppTheme.primaryColor,
                                     foregroundColor: Colors.white,
                                     padding: const EdgeInsets.symmetric(vertical: 16),
                                     minimumSize: const Size(double.infinity, 50),
@@ -812,15 +867,16 @@ class _ShopScreenState extends State<ShopScreen> {
               },
               child: Image.asset(
                 'assets/logo.png',
-                width: 32,
-                height: 32,
+                width: 80,
+                height: 80,
               ),
             ),
             const SizedBox(width: 8),
             Text(
-              'V Care',
+              '          Rent A Toy',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.bold,
+                fontSize: 21,
                 color: AppTheme.primaryColor,
               ),
             ),
@@ -836,12 +892,12 @@ class _ShopScreenState extends State<ShopScreen> {
         scrolledUnderElevation: 3,
         shadowColor: AppTheme.primaryColor.withOpacity(0.2),
         actions: [
-          // Wishlist button
+          // Wishlist button - RED
           Stack(
             alignment: Alignment.center,
             children: [
               IconButton(
-                icon: const Icon(Icons.favorite_border_outlined),
+                icon: const Icon(Icons.favorite_border_outlined, color: Color(0xFFFF4444)),
                 onPressed: () => Navigator.push(
                   context, 
                   PageTransition(
@@ -864,7 +920,7 @@ class _ShopScreenState extends State<ShopScreen> {
                     child: Text(
                       '${wishlist.toyIds.length}',
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: Color.fromARGB(255, 47, 255, 0),
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
                       ),
@@ -875,9 +931,9 @@ class _ShopScreenState extends State<ShopScreen> {
                 ),
             ],
           ),
-          // My Orders button
+          // My Orders button - NAVY
           IconButton(
-            icon: const Icon(Icons.history_outlined),
+            icon: const Icon(Icons.history_outlined, color: Color(0xFF003D7A)),
             tooltip: 'My Orders',
             onPressed: () => Navigator.push(
               context, 
@@ -915,18 +971,34 @@ class _ShopScreenState extends State<ShopScreen> {
                   ),
                   Expanded(
                     child: AnimationLimiter(
-                      child: GridView.builder(
-                        padding: const EdgeInsets.all(16),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2, 
-                          mainAxisSpacing: 16, 
-                          crossAxisSpacing: 16, 
-                          childAspectRatio: 0.65,
-                        ),
-                        itemCount: toys.length,
-                        itemBuilder: (context, i) {
-                          final t = toys[i];
-                          return _buildToyCard(context, t, i, cart, wishlist);
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          // Calculate number of columns based on screen width
+                          int crossAxisCount = 2; // Default for mobile
+                          if (constraints.maxWidth > 1200) {
+                            crossAxisCount = 6; // Extra large screens
+                          } else if (constraints.maxWidth > 900) {
+                            crossAxisCount = 5; // Large tablets/desktops
+                          } else if (constraints.maxWidth > 700) {
+                            crossAxisCount = 4; // Tablets landscape
+                          } else if (constraints.maxWidth > 500) {
+                            crossAxisCount = 3; // Large phones/small tablets
+                          }
+                          
+                          return GridView.builder(
+                            padding: const EdgeInsets.all(16),
+                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: crossAxisCount, 
+                              mainAxisSpacing: 16, 
+                              crossAxisSpacing: 16, 
+                              childAspectRatio: 0.65,
+                            ),
+                            itemCount: toys.length,
+                            itemBuilder: (context, i) {
+                              final t = toys[i];
+                              return _buildToyCard(context, t, i, cart, wishlist);
+                            },
+                          );
                         },
                       ),
                     ),
@@ -1044,18 +1116,34 @@ class _ShopScreenState extends State<ShopScreen> {
           
           return SafeArea(
             child: AnimationLimiter(
-              child: GridView.builder(
-                padding: const EdgeInsets.all(16),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2, 
-                  mainAxisSpacing: 16, 
-                  crossAxisSpacing: 16, 
-                  childAspectRatio: 0.65,
-                ),
-                itemCount: toys.length,
-                itemBuilder: (context, i) {
-                  final t = toys[i];
-                  return _buildToyCard(context, t, i, cart, wishlist);
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Calculate number of columns based on screen width
+                  int crossAxisCount = 2; // Default for mobile
+                  if (constraints.maxWidth > 1200) {
+                    crossAxisCount = 6; // Extra large screens
+                  } else if (constraints.maxWidth > 900) {
+                    crossAxisCount = 5; // Large tablets/desktops
+                  } else if (constraints.maxWidth > 700) {
+                    crossAxisCount = 4; // Tablets landscape
+                  } else if (constraints.maxWidth > 500) {
+                    crossAxisCount = 3; // Large phones/small tablets
+                  }
+                  
+                  return GridView.builder(
+                    padding: const EdgeInsets.all(16),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: crossAxisCount, 
+                      mainAxisSpacing: 16, 
+                      crossAxisSpacing: 16, 
+                      childAspectRatio: 0.65,
+                    ),
+                    itemCount: toys.length,
+                    itemBuilder: (context, i) {
+                      final t = toys[i];
+                      return _buildToyCard(context, t, i, cart, wishlist);
+                    },
+                  );
                 },
               ),
             ),

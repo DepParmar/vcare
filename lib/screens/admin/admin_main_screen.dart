@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:v_care/core/app_theme.dart';
 import 'add_toy_screen.dart';
 import 'settings_screen.dart';
 import 'toy_management_screen.dart';
 import 'user_management_screen.dart';
 import 'order_management_screen.dart';
 import 'admin_analytics_screen.dart';
+import 'deposit_settings_screen.dart';
 
 class AdminMainScreen extends StatefulWidget {
   const AdminMainScreen({super.key});
@@ -81,20 +83,39 @@ class AdminDashboardScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Admin Dashboard'),
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.primaryColor,
         foregroundColor: Colors.black87,
         elevation: 0,
+        automaticallyImplyLeading: false, // Remove back button
         actions: [
           IconButton(
-            icon: const Icon(Icons.notifications_outlined),
+            icon: const Icon(Icons.logout),
+            tooltip: 'Logout',
             onPressed: () {
-              // Show notifications
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.account_circle_outlined),
-            onPressed: () {
-              // Show profile
+              // Show logout confirmation
+              showDialog(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: const Text('Logout'),
+                  content: const Text('Are you sure you want to logout from admin panel?'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                    ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(context); // Close dialog
+                        Navigator.pop(context); // Exit admin panel
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red,
+                      ),
+                      child: const Text('Logout'),
+                    ),
+                  ],
+                ),
+              );
             },
           ),
         ],
@@ -106,45 +127,45 @@ class AdminDashboardScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Welcome Section
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Colors.blue.shade600, Colors.blue.shade400],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.blue.withOpacity(0.3),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Welcome Back, Admin',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Manage your toy rental business efficiently',
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.9),
-                      fontSize: 15,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            // Container(
+            //   padding: const EdgeInsets.all(20),
+            //   decoration: BoxDecoration(
+            //     gradient: LinearGradient(
+            //       colors: [Colors.blue.shade600, Colors.blue.shade400],
+            //       begin: Alignment.topLeft,
+            //       end: Alignment.bottomRight,
+            //     ),
+            //     borderRadius: BorderRadius.circular(16),
+            //     boxShadow: [
+            //       BoxShadow(
+            //         color: Colors.blue.withOpacity(0.3),
+            //         blurRadius: 10,
+            //         offset: const Offset(0, 4),
+            //       ),
+            //     ],
+            //   ),
+            //   child: Column(
+            //     crossAxisAlignment: CrossAxisAlignment.start,
+            //     children: [
+            //       const Text(
+            //         'Welcome Back, Admin',
+            //         style: TextStyle(
+            //           color: Colors.white,
+            //           fontSize: 24,
+            //           fontWeight: FontWeight.bold,
+            //         ),
+            //       ),
+            //       const SizedBox(height: 8),
+            //       Text(
+            //         'Manage your toy rental business efficiently',
+            //         style: TextStyle(
+            //           color: Colors.white.withOpacity(0.9),
+            //           fontSize: 15,
+            //         ),
+            //       ),
+            //     ],
+            //   ),
+            // ),
             
             const SizedBox(height: 24),
             
@@ -230,10 +251,22 @@ class AdminDashboardScreen extends StatelessWidget {
             const SizedBox(height: 12),
             _buildActionButton(
               context,
+              icon: Icons.settings_applications,
+              title: 'Deposit Settings',
+              subtitle: 'Configure deposit amount for new users',
+              color: Colors.blue,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const DepositSettingsScreen()),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildActionButton(
+              context,
               icon: Icons.bar_chart,
               title: 'View Analytics',
               subtitle: 'Business insights and reports',
-              color: Colors.green,
+              color: Colors.purple,
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const AdminAnalyticsScreen()),

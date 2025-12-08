@@ -7,6 +7,7 @@ import 'toy_management_screen.dart';
 import 'user_management_screen.dart';
 import 'order_management_screen.dart';
 import 'admin_analytics_screen.dart';
+import 'admin_payment_screen.dart';
 
 class AdminHomeScreen extends StatelessWidget {
   const AdminHomeScreen({super.key});
@@ -40,11 +41,21 @@ class AdminHomeScreen extends StatelessWidget {
             const SizedBox(height: 24),
             
             Expanded(
-              child: GridView.count(
-                crossAxisCount: 2,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 16,
-                children: [
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Calculate columns for admin dashboard
+                  int crossAxisCount = 2; // Default
+                  if (constraints.maxWidth > 1200) {
+                    crossAxisCount = 4; // Large screens
+                  } else if (constraints.maxWidth > 800) {
+                    crossAxisCount = 3; // Tablets
+                  }
+                  
+                  return GridView.count(
+                    crossAxisCount: crossAxisCount,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 16,
+                    children: [
                   _buildDashboardCard(
                     context,
                     icon: Icons.shopping_bag,
@@ -76,6 +87,17 @@ class AdminHomeScreen extends StatelessWidget {
                     onTap: () => Navigator.push(
                       context, 
                       MaterialPageRoute(builder: (_) => const UserManagementScreen())
+                    ),
+                  ),
+                  _buildDashboardCard(
+                    context,
+                    icon: Icons.payment,
+                    title: 'Payments',
+                    subtitle: 'Manage deposits & wishlists',
+                    color: Colors.deepPurple,
+                    onTap: () => Navigator.push(
+                      context, 
+                      MaterialPageRoute(builder: (_) => const AdminPaymentScreen())
                     ),
                   ),
                   _buildDashboardCard(
@@ -112,6 +134,8 @@ class AdminHomeScreen extends StatelessWidget {
                     ),
                   ),
                 ],
+                  );
+                },
               ),
             ),
           ],

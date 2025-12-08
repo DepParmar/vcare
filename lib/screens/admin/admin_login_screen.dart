@@ -20,23 +20,37 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
   // Admin PIN - always fetch fresh from database (no caching to allow immediate updates)
   Future<String> _getAdminPin() async {
     try {
-      // Try to fetch from database
+      print('🔍 Fetching admin PIN from database...');
+      // Try to fetch from the new `app_pin` table (single row table)
       final response = await SupabaseService().client
-          .from('app_settings')
-          .select('admin_pin')
-          .eq('id', 1)
-          .single();
-      
-      // Convert to string to handle both text and integer storage
-      final dbPin = response['admin_pin'];
-      final pinString = dbPin?.toString() ?? dotenv.env['ADMIN_PIN'] ?? '1234';
-      
-      print('🔑 Fetched PIN from database: $pinString'); // Debug
+          .from('app_pin')
+          .select('pin')
+          .limit(1)
+          .maybeSingle();
+
+      print('📊 Raw response: $response');
+
+      // Convert to string to handle text or null
+      final dbPin = response != null ? response['pin'] : null;
+      print('📊 DB PIN value: $dbPin');
+
+      String pinString;
+      if (dbPin == null) {
+        pinString = dotenv.env['ADMIN_PIN'] ?? '1234';
+        print('⚠️ PIN null, using fallback: $pinString');
+      } else {
+        pinString = dbPin.toString().trim();
+        print('✅ Converted PIN to string: "$pinString"');
+      }
+
       return pinString;
     } catch (e) {
-      print('⚠️ Database fetch failed, using fallback: $e'); // Debug
+      print('❌ Database fetch failed: $e');
+      print('📋 Error type: ${e.runtimeType}');
       // Fallback to env or default
-      return dotenv.env['ADMIN_PIN'] ?? '1234';
+      final fallbackPin = dotenv.env['ADMIN_PIN'] ?? '1234';
+      print('⚠️ Using fallback PIN: $fallbackPin');
+      return fallbackPin;
     }
   }
 
@@ -221,36 +235,36 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
               const SizedBox(height: 25),
 
               // 🛡 Security Notice
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.blue.shade50,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.blue.shade200, width: 1),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.security, color: Colors.blue.shade700, size: 22),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FutureBuilder<String>(
-                        future: _getAdminPin(),
-                        builder: (context, snapshot) {
-                          final pin = snapshot.data ?? '****';
-                          return Text(
-                            'Default PIN: $pin\n(Set in database app_settings table or ADMIN_PIN in .env)',
-                            style: TextStyle(
-                              color: Colors.blue.shade900,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              // Container(
+              //   padding: const EdgeInsets.all(16),
+              //   decoration: BoxDecoration(
+              //     color: Colors.blue.shade50,
+              //     borderRadius: BorderRadius.circular(12),
+              //     border: Border.all(color: Colors.blue.shade200, width: 1),
+              //   ),
+              //   child: Row(
+              //     children: [
+              //       Icon(Icons.security, color: Colors.blue.shade700, size: 22),
+              //       const SizedBox(width: 12),
+              //       Expanded(
+              //         child: FutureBuilder<String>(
+              //           future: _getAdminPin(),
+              //           builder: (context, snapshot) {
+              //             final pin = snapshot.data ?? '****';
+              //             return Text(
+              //               'Default PIN: $pin\n(Set in database app_settings table or ADMIN_PIN in .env)',
+              //               style: TextStyle(
+              //                 color: Colors.blue.shade900,
+              //                 fontSize: 13,
+              //                 fontWeight: FontWeight.w500,
+              //               ),
+              //             );
+              //           },
+              //         ),
+              //       ),
+              //     ],
+              //   ),
+              // ),
             ],
           ),
         ),
@@ -260,6 +274,10 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
 
   Future<void> _handleLogin() async {
     final enteredPin = _pinController.text.trim();
+    
+    print('\n🔐 === LOGIN ATTEMPT ===');
+    print('🔑 Entered PIN: "$enteredPin" (length: ${enteredPin.length})');
+    print('🔑 Entered PIN type: ${enteredPin.runtimeType}');
     
     if (enteredPin.isEmpty) {
       setState(() => _errorMessage = 'Please enter PIN');
@@ -281,9 +299,24 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
 
     // Verify PIN
     final correctPin = await _getAdminPin();
-    print('✅ Entered PIN: "$enteredPin" | Correct PIN: "$correctPin"'); // Debug
+    
+    print('🔑 Correct PIN: "$correctPin" (length: ${correctPin.length})');
+    print('🔑 Correct PIN type: ${correctPin.runtimeType}');
+    print('🔑 PIN comparison:');
+    print('   - enteredPin.length = ${enteredPin.length}');
+    print('   - correctPin.length = ${correctPin.length}');
+    print('   - enteredPin == correctPin: ${enteredPin == correctPin}');
+    print('   - enteredPin.hashCode: ${enteredPin.hashCode}');
+    print('   - correctPin.hashCode: ${correctPin.hashCode}');
+    
+    // Additional checks
+    final enteredBytes = enteredPin.codeUnits;
+    final correctBytes = correctPin.codeUnits;
+    print('   - enteredPin bytes: $enteredBytes');
+    print('   - correctPin bytes: $correctBytes');
     
     if (enteredPin == correctPin) {
+      print('✅ PIN MATCH! Login successful');
       if (mounted) {
         setState(() => _isLoading = false);
         Navigator.pushReplacement(
@@ -292,14 +325,16 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
         );
       }
     } else {
+      print('❌ PIN MISMATCH! Incorrect PIN');
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Incorrect PIN. Please try again.';
+          _errorMessage = 'Incorrect PIN. Please try again.\n\nDEBUG: Check console for PIN values';
           _pinController.clear();
         });
       }
     }
+    print('🔐 === END LOGIN ATTEMPT ===\n');
   }
 
 }

@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:lottie/lottie.dart';
-import 'package:intl/intl.dart';
 
 import '../../services/supabase_service.dart';
 import '../../state/wishlist_model.dart';
@@ -11,6 +10,7 @@ import '../../state/session_model.dart';
 import '../../models/toy.dart';
 import '../../core/app_theme.dart';
 import 'phone_auth_screen.dart';
+import 'rental_details_screen.dart';
 
 class WishlistScreen extends StatelessWidget {
   const WishlistScreen({super.key});
@@ -342,25 +342,36 @@ class WishlistScreen extends StatelessWidget {
       print('Error checking rental limit: $e');
     }
 
-    // Show date/time picker dialog
+    // Show full-screen rental details form
     if (context.mounted) {
-      final rentalDetails = await showDialog<Map<String, dynamic>>(
-        context: context,
-        builder: (context) => RentalDateTimeDialog(toyName: toy.name),
+      final rentalDetails = await Navigator.push<Map<String, dynamic>?>(
+        context,
+        MaterialPageRoute(
+          builder: (context) => RentalDetailsScreen(
+            toyName: toy.name,
+            toyId: toy.id,
+            toyPrice: toy.price.toDouble(),
+          ),
+        ),
       );
 
       if (rentalDetails == null) return; // User cancelled
+
+      // Get child_name and phone from session
+      final childName = session.childName ?? 'User';
+      final phone = session.phone ?? '';
 
       // Create rental order
       try {
         await supa.client.from('rental_orders').insert({
           'user_id': session.uid!,
           'toy_id': toy.id,
-          'child_name': session.childName ?? 'Not provided',
+          'child_name': childName,
+          'phone': phone,
           'child_age': 5, // Default
           'rental_start_date': rentalDetails['start_date'],
           'rental_end_date': rentalDetails['end_date'],
-          'pickup_time_slot': rentalDetails['time_slot'],
+          'pickup_time_slot': '${rentalDetails['pickup_time']} to ${rentalDetails['return_time']}',
           'total_amount': toy.price,
           'status': 'pending',
         });
@@ -388,118 +399,5 @@ class WishlistScreen extends StatelessWidget {
   }
 }
 
-// Rental Date & Time Picker Dialog
-class RentalDateTimeDialog extends StatefulWidget {
-  final String toyName;
-  const RentalDateTimeDialog({super.key, required this.toyName});
-
-  @override
-  State<RentalDateTimeDialog> createState() => _RentalDateTimeDialogState();
-}
-
-class _RentalDateTimeDialogState extends State<RentalDateTimeDialog> {
-  DateTime? _startDate;
-  DateTime? _endDate;
-  String? _timeSlot;
-
-  final List<String> _timeSlots = [
-    '9:00 AM - 1:00 PM',
-    '3:00 PM - 5:00 PM',
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('Schedule Rental\n${widget.toyName}', 
-        style: const TextStyle(fontSize: 18)),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Start Date
-            const Text('Pickup Date', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final date = await showDatePicker(
-                  context: context,
-                  initialDate: DateTime.now().add(const Duration(days: 1)),
-                  firstDate: DateTime.now(),
-                  lastDate: DateTime.now().add(const Duration(days: 90)),
-                );
-                if (date != null) {
-                  setState(() => _startDate = date);
-                }
-              },
-              icon: const Icon(Icons.calendar_today),
-              label: Text(_startDate == null 
-                  ? 'Select Pickup Date' 
-                  : DateFormat('MMM dd, yyyy').format(_startDate!)),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(double.infinity, 48),
-              ),
-            ),
-            
-            const SizedBox(height: 16),
-            
-            // End Date
-            const Text('Return Date', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _startDate == null ? null : () async {
-                final date = await showDatePicker(
-                  context: context,
-                  initialDate: _startDate!.add(const Duration(days: 7)),
-                  firstDate: _startDate!.add(const Duration(days: 1)),
-                  lastDate: _startDate!.add(const Duration(days: 30)),
-                );
-                if (date != null) {
-                  setState(() => _endDate = date);
-                }
-              },
-              icon: const Icon(Icons.calendar_today),
-              label: Text(_endDate == null 
-                  ? 'Select Return Date' 
-                  : DateFormat('MMM dd, yyyy').format(_endDate!)),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(double.infinity, 48),
-              ),
-            ),
-            
-            const SizedBox(height: 16),
-            
-            // Time Slot
-            const Text('Pickup Time Slot', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            ..._timeSlots.map((slot) => RadioListTile<String>(
-              title: Text(slot),
-              value: slot,
-              groupValue: _timeSlot,
-              onChanged: (value) => setState(() => _timeSlot = value),
-              contentPadding: EdgeInsets.zero,
-            )).toList(),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        ElevatedButton(
-          onPressed: _startDate == null || _endDate == null || _timeSlot == null
-              ? null
-              : () {
-                  Navigator.pop(context, {
-                    'start_date': _startDate!.toIso8601String(),
-                    'end_date': _endDate!.toIso8601String(),
-                    'time_slot': _timeSlot,
-                  });
-                },
-          child: const Text('Confirm Rental'),
-        ),
-      ],
-    );
-  }
-}
+// NOTE: Old RentalDateTimeDialog has been removed.
+// Use RentalDetailsScreen (full-screen) instead from rental_details_screen.dart

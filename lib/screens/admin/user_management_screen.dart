@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:v_care/models/user_model.dart';
-import 'package:v_care/services/supabase_service.dart';
+import 'package:intl/intl.dart';
+import '../../core/app_theme.dart';
+import '../../services/supabase_service.dart';
+import 'deposit_settings_screen.dart';
 
 class UserManagementScreen extends StatefulWidget {
   const UserManagementScreen({super.key});
@@ -11,554 +12,671 @@ class UserManagementScreen extends StatefulWidget {
 }
 
 class _UserManagementScreenState extends State<UserManagementScreen> {
-  final SupabaseService _supabaseService = SupabaseService();
-  List<UserModel> _users = [];
-  List<UserModel> _filteredUsers = [];
+  final _supabase = SupabaseService();
+  List<Map<String, dynamic>> _users = [];
   bool _isLoading = true;
-  String _searchQuery = '';
-  String _filterRole = 'All';
-  String _sortBy = 'name';
-  bool _ascending = true;
-  
-  // Selected user for view/edit
-  UserModel? _selectedUser;
-  bool _isEditing = false;
-
-  final _formKey = GlobalKey<FormState>();
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _emailController = TextEditingController();
-  final TextEditingController _phoneController = TextEditingController();
-  String _selectedRole = 'user';
+  double _currentDepositAmount = 0;
 
   @override
   void initState() {
     super.initState();
+    _loadDepositAmount();
     _loadUsers();
+    _subscribeToUserUpdates();
   }
 
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _emailController.dispose();
-    _phoneController.dispose();
-    super.dispose();
+  Future<void> _loadDepositAmount() async {
+    try {
+      final settings = await _supabase.client
+          .from('app_settings')
+          .select('value')
+          .eq('key', 'deposit_amount')
+          .maybeSingle();
+
+      if (settings != null && mounted) {
+        setState(() {
+          _currentDepositAmount = double.tryParse(settings['value'] ?? '0') ?? 0;
+        });
+      }
+    } catch (e) {
+      print('Error loading deposit amount: $e');
+    }
   }
 
   Future<void> _loadUsers() async {
-    setState(() => _isLoading = true);
     try {
-      final users = await _supabaseService.getAllUsers();
+      setState(() => _isLoading = true);
+      final response = await _supabase.client
+          .from('users')
+          .select('*')
+          .eq('is_admin', false)
+          .order('created_at', ascending: false);
+
       setState(() {
-        _users = users;
-        _applyFilters();
+        _users = List<Map<String, dynamic>>.from(response);
         _isLoading = false;
       });
     } catch (e) {
-      setState(() => _isLoading = false);
-      _showErrorSnackBar('Failed to load users: ${e.toString()}');
-    }
-  }
-
-  void _applyFilters() {
-    List<UserModel> result = List.from(_users);
-    
-    // Apply search filter
-    if (_searchQuery.isNotEmpty) {
-      result = result.where((user) => 
-        user.fullName.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-        user.email.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-        user.phone.toLowerCase().contains(_searchQuery.toLowerCase())
-      ).toList();
-    }
-    
-    // Apply role filter
-    if (_filterRole != 'All') {
-      result = result.where((user) => user.role == _filterRole.toLowerCase()).toList();
-    }
-    
-    // Apply sorting
-    result.sort((a, b) {
-      int compareResult;
-      switch (_sortBy) {
-        case 'name':
-          compareResult = a.fullName.compareTo(b.fullName);
-          break;
-        case 'email':
-          compareResult = a.email.compareTo(b.email);
-          break;
-        case 'role':
-          compareResult = a.role.compareTo(b.role);
-          break;
-        case 'created':
-          compareResult = a.createdAt.compareTo(b.createdAt);
-          break;
-        default:
-          compareResult = a.fullName.compareTo(b.fullName);
-      }
-      
-      return _ascending ? compareResult : -compareResult;
-    });
-    
-    setState(() {
-      _filteredUsers = result;
-    });
-  }
-
-  void _showUserDetails(UserModel user) {
-    setState(() {
-      _selectedUser = user;
-      _isEditing = false;
-      _nameController.text = user.fullName;
-      _emailController.text = user.email;
-      _phoneController.text = user.phone;
-      _selectedRole = user.role;
-    });
-    
-    _showUserBottomSheet();
-  }
-
-  void _editUser() {
-    setState(() {
-      _isEditing = true;
-    });
-  }
-
-  Future<void> _saveUser() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-    
-    final updatedUser = UserModel(
-      id: _selectedUser!.id,
-      fullName: _nameController.text.trim(),
-      email: _emailController.text.trim(),
-      phone: _phoneController.text.trim(),
-      role: _selectedRole,
-      createdAt: _selectedUser!.createdAt,
-    );
-    
-    try {
-      await _supabaseService.updateUser(updatedUser);
-      
       if (mounted) {
-        Navigator.pop(context); // Close bottom sheet
-        
-        // Update local list
-        final updatedIndex = _users.indexWhere((user) => user.id == updatedUser.id);
-        if (updatedIndex != -1) {
-          setState(() {
-            _users[updatedIndex] = updatedUser;
-            _applyFilters();
-          });
-        }
-        
-        _showSuccessSnackBar('User updated successfully');
-      }
-    } catch (e) {
-      if (mounted) {
-        _showErrorSnackBar('Failed to update user: ${e.toString()}');
-      }
-    }
-  }
-
-  Future<void> _deleteUser() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Confirm Deletion'),
-        content: const Text(
-          'Are you sure you want to delete this user? This action cannot be undone.'
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    
-    if (confirmed != true) {
-      return;
-    }
-    
-    try {
-      await _supabaseService.deleteUser(_selectedUser!.id);
-      
-      if (mounted) {
-        Navigator.pop(context); // Close bottom sheet
-        
-        // Update local list
-        setState(() {
-          _users.removeWhere((user) => user.id == _selectedUser!.id);
-          _applyFilters();
-        });
-        
-        _showSuccessSnackBar('User deleted successfully');
-      }
-    } catch (e) {
-      if (mounted) {
-        _showErrorSnackBar('Failed to delete user: ${e.toString()}');
-      }
-    }
-  }
-
-  void _showUserBottomSheet() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return Container(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom,
-                left: 16,
-                right: 16,
-                top: 16,
-              ),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          _isEditing ? 'Edit User' : 'User Details',
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    if (_isEditing) ...[
-                      TextFormField(
-                        controller: _nameController,
-                        decoration: const InputDecoration(labelText: 'Full Name'),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Please enter a name';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      TextFormField(
-                        controller: _emailController,
-                        decoration: const InputDecoration(labelText: 'Email'),
-                        keyboardType: TextInputType.emailAddress,
-                        readOnly: true, // Email cannot be changed
-                        enabled: false,
-                      ),
-                      const SizedBox(height: 16),
-                      TextFormField(
-                        controller: _phoneController,
-                        decoration: const InputDecoration(labelText: 'Phone Number'),
-                        keyboardType: TextInputType.phone,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Please enter a phone number';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      DropdownButtonFormField<String>(
-                        value: _selectedRole,
-                        decoration: const InputDecoration(labelText: 'Role'),
-                        items: const [
-                          DropdownMenuItem(value: 'user', child: Text('User')),
-                          DropdownMenuItem(value: 'admin', child: Text('Admin')),
-                        ],
-                        onChanged: (value) {
-                          setModalState(() {
-                            _selectedRole = value!;
-                          });
-                        },
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Please select a role';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 24),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: () => setModalState(() {
-                                _isEditing = false;
-                                _nameController.text = _selectedUser!.fullName;
-                                _phoneController.text = _selectedUser!.phone;
-                                _selectedRole = _selectedUser!.role;
-                              }),
-                              child: const Text('Cancel'),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: ElevatedButton(
-                              onPressed: _saveUser,
-                              child: const Text('Save'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ] else ...[
-                      ListTile(
-                        title: const Text('Full Name'),
-                        subtitle: Text(_selectedUser!.fullName),
-                      ),
-                      ListTile(
-                        title: const Text('Email'),
-                        subtitle: Text(_selectedUser!.email),
-                      ),
-                      ListTile(
-                        title: const Text('Phone'),
-                        subtitle: Text(_selectedUser!.phone),
-                      ),
-                      ListTile(
-                        title: const Text('Role'),
-                        subtitle: Text(
-                          _selectedUser!.role.substring(0, 1).toUpperCase() + 
-                          _selectedUser!.role.substring(1)
-                        ),
-                      ),
-                      ListTile(
-                        title: const Text('Registered Date'),
-                        subtitle: Text(_formatDate(_selectedUser!.createdAt)),
-                      ),
-                      const SizedBox(height: 24),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () => setModalState(() {
-                                _editUser();
-                              }),
-                              icon: const Icon(Icons.edit),
-                              label: const Text('Edit'),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _deleteUser,
-                              icon: const Icon(Icons.delete, color: Colors.red),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.red,
-                              ),
-                              label: const Text('Delete'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                  ],
-                ),
-              ),
-            );
-          },
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error loading users: $e')),
         );
-      },
-    );
+      }
+      setState(() => _isLoading = false);
+    }
   }
 
-  String _formatDate(DateTime date) {
-    return '${date.day}/${date.month}/${date.year}';
+  void _subscribeToUserUpdates() {
+    _supabase.client
+        .from('users')
+        .stream(primaryKey: ['id'])
+        .eq('is_admin', false)
+        .listen((List<Map<String, dynamic>> data) {
+          if (mounted) {
+            _loadUsers();
+          }
+        });
   }
 
-  void _showErrorSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-      ),
-    );
+  Future<void> _markDepositPaid(String userId, double amount) async {
+    try {
+      await _supabase.client
+          .from('users')
+          .update({
+            'deposit_paid': true,
+            'deposit_amount': amount, // PostgreSQL DECIMAL will accept numeric values
+            'deposit_paid_at': DateTime.now().toIso8601String(),
+          })
+          .eq('id', userId);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Deposit marked as paid'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+      _loadUsers();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error updating deposit: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
   }
 
-  void _showSuccessSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.green,
-      ),
-    );
+  Future<void> _markDepositRefunded(String userId) async {
+    try {
+      await _supabase.client
+          .from('users')
+          .update({
+            'deposit_refunded': true,
+            'deposit_refunded_at': DateTime.now().toIso8601String(),
+          })
+          .eq('id', userId);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Deposit marked as refunded'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+      _loadUsers();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error refunding deposit: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _updateUserStatus(String userId, String status) async {
+    try {
+      await _supabase.client
+          .from('users')
+          .update({'status': status})
+          .eq('id', userId);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('User ${status == 'active' ? 'activated' : 'blocked'}'),
+            backgroundColor: status == 'active' ? Colors.green : Colors.red,
+          ),
+        );
+      }
+      _loadUsers();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error updating user status: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteUser(String userId, String userPhone) async {
+    try {
+      // Check if user has any active orders
+      final activeOrders = await _supabase.client
+          .from('rental_orders')
+          .select('id')
+          .eq('user_id', userId)
+          .inFilter('status', ['pending', 'confirmed']);
+
+      if (activeOrders.isNotEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Cannot delete user with active orders. Please complete or cancel their orders first.'),
+              backgroundColor: Colors.orange,
+              duration: Duration(seconds: 4),
+            ),
+          );
+        }
+        return;
+      }
+
+      // Delete the user
+      await _supabase.client
+          .from('users')
+          .delete()
+          .eq('id', userId);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('User $userPhone deleted successfully'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      _loadUsers();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error deleting user: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Color _getStatusColor(String? status) {
+    switch (status) {
+      case 'active':
+        return Colors.green;
+      case 'blocked':
+        return Colors.red;
+      default:
+        return Colors.grey;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('User Management'),
+        title: Text(
+          'User Management',
+          style: TextStyle(
+            color: const Color.fromARGB(255, 255, 255, 255),
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        backgroundColor: AppTheme.primaryColor,
+        elevation: 0,
+        automaticallyImplyLeading: false, // Remove back button (accessed via bottom nav)
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: Icon(Icons.settings, color: AppTheme.primaryColor),
+            tooltip: 'Deposit Settings',
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const DepositSettingsScreen(),
+                ),
+              );
+              _loadDepositAmount(); // Reload after settings change
+            },
+          ),
+          IconButton(
+            icon: Icon(Icons.refresh, color: AppTheme.primaryColor),
             onPressed: _loadUsers,
-            tooltip: 'Refresh',
           ),
         ],
       ),
       body: Column(
         children: [
-          // Search and filters bar
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                TextField(
-                  decoration: const InputDecoration(
-                    hintText: 'Search by name, email or phone',
-                    prefixIcon: Icon(Icons.search),
-                    border: OutlineInputBorder(),
+          // Deposit Amount Info Banner
+          if (_currentDepositAmount > 0)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryColor.withOpacity(0.1),
+                border: Border(
+                  bottom: BorderSide(
+                    color: AppTheme.primaryColor.withOpacity(0.3),
                   ),
-                  onChanged: (value) {
-                    setState(() {
-                      _searchQuery = value;
-                      _applyFilters();
-                    });
-                  },
                 ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    // Role filter
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(
-                          labelText: 'Filter by Role',
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        ),
-                        value: _filterRole,
-                        items: const [
-                          DropdownMenuItem(value: 'All', child: Text('All Roles')),
-                          DropdownMenuItem(value: 'User', child: Text('User')),
-                          DropdownMenuItem(value: 'Admin', child: Text('Admin')),
-                        ],
-                        onChanged: (String? value) {
-                          setState(() {
-                            _filterRole = value!;
-                            _applyFilters();
-                          });
-                        },
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.info_outline,
+                    color: AppTheme.primaryColor,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Current deposit amount for first-time users: ₹${_currentDepositAmount.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: AppTheme.primaryColor,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(width: 16),
-                    // Sort by
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(
-                          labelText: 'Sort by',
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        ),
-                        value: _sortBy,
-                        items: const [
-                          DropdownMenuItem(value: 'name', child: Text('Name')),
-                          DropdownMenuItem(value: 'email', child: Text('Email')),
-                          DropdownMenuItem(value: 'role', child: Text('Role')),
-                          DropdownMenuItem(value: 'created', child: Text('Registration Date')),
-                        ],
-                        onChanged: (String? value) {
-                          setState(() {
-                            _sortBy = value!;
-                            _applyFilters();
-                          });
-                        },
-                      ),
-                    ),
-                    IconButton(
-                      icon: Icon(_ascending ? Icons.arrow_upward : Icons.arrow_downward),
-                      onPressed: () {
-                        setState(() {
-                          _ascending = !_ascending;
-                          _applyFilters();
-                        });
-                      },
-                      tooltip: _ascending ? 'Ascending' : 'Descending',
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
-          ),
           
-          // User list
+          // User List
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : _filteredUsers.isEmpty
+                : _users.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.person_off, size: 64, color: Colors.grey),
+                            Icon(
+                              Icons.people_outline,
+                              size: 64,
+                              color: AppTheme.textSecondaryLight,
+                            ),
                             const SizedBox(height: 16),
                             Text(
-                              _searchQuery.isNotEmpty || _filterRole != 'All'
-                                  ? 'No users match the current filters'
-                                  : 'No users found',
-                              style: const TextStyle(
+                              'No users found',
+                              style: TextStyle(
                                 fontSize: 18,
-                                color: Colors.grey,
+                                color: AppTheme.textSecondaryLight,
                               ),
                             ),
                           ],
                         ),
                       )
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 80),
-                        itemCount: _filteredUsers.length,
-                        separatorBuilder: (context, index) => const Divider(),
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: _users.length,
                         itemBuilder: (context, index) {
-                          final user = _filteredUsers[index];
-                          return ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor: user.role == 'admin' 
-                                  ? Colors.amber.shade100 
-                                  : Colors.blue.shade100,
-                              child: Icon(
-                                user.role == 'admin' ? Icons.admin_panel_settings : Icons.person,
-                                color: user.role == 'admin' ? Colors.amber : Colors.blue,
+                          final user = _users[index];
+                          final status = user['status'] ?? 'active';
+                          final depositPaid = user['deposit_paid'] ?? false;
+                          final depositAmountRaw = user['deposit_amount'];
+                          final depositAmount = depositAmountRaw != null 
+                              ? double.tryParse(depositAmountRaw.toString()) ?? 0.0 
+                              : 0.0;
+                          final depositRefunded = user['deposit_refunded'] ?? false;
+                          final depositPaidAt = user['deposit_paid_at'];
+                          final depositRefundedAt = user['deposit_refunded_at'];
+
+                          return Card(
+                            elevation: 4,
+                            margin: const EdgeInsets.only(bottom: 16),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // User Info Header
+                                  Row(
+                                    children: [
+                                      CircleAvatar(
+                                        backgroundColor: _getStatusColor(status),
+                                        radius: 24,
+                                        child: Text(
+                                          (user['phone'] ?? 'U').toString().substring(0, 2),
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 16),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              user['phone'] ?? 'No phone',
+                                              style: const TextStyle(
+                                                fontSize: 18,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              user['full_name'] ?? 'User',
+                                              style: TextStyle(
+                                                color: AppTheme.textSecondaryLight,
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Row(
+                                              children: [
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 4,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: _getStatusColor(status).withOpacity(0.1),
+                                                    borderRadius: BorderRadius.circular(12),
+                                                  ),
+                                                  child: Text(
+                                                    status.toUpperCase(),
+                                                    style: TextStyle(
+                                                      color: _getStatusColor(status),
+                                                      fontWeight: FontWeight.w600,
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
+                                                ),
+                                                if (depositPaid) ...[
+                                                  const SizedBox(width: 8),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 4,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.green.withOpacity(0.1),
+                                                      borderRadius: BorderRadius.circular(12),
+                                                    ),
+                                                    child: Row(
+                                                      mainAxisSize: MainAxisSize.min,
+                                                      children: [
+                                                        Icon(
+                                                          depositRefunded 
+                                                              ? Icons.check_circle 
+                                                              : Icons.attach_money,
+                                                          size: 14,
+                                                          color: Colors.green,
+                                                        ),
+                                                        const SizedBox(width: 4),
+                                                        Text(
+                                                          depositRefunded ? 'REFUNDED' : 'DEPOSIT PAID',
+                                                          style: const TextStyle(
+                                                            color: Colors.green,
+                                                            fontWeight: FontWeight.w600,
+                                                            fontSize: 12,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  
+                                  // Deposit Information
+                                  if (depositPaid) ...[
+                                    const Divider(height: 24),
+                                    Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: Colors.green.shade50,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: Colors.green.shade200,
+                                        ),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Text(
+                                                'Deposit Amount:',
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  color: Colors.green.shade900,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                              Text(
+                                                '₹${depositAmount.toStringAsFixed(0)}',
+                                                style: TextStyle(
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Colors.green.shade700,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (depositPaidAt != null) ...[
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              'Paid on: ${DateFormat('MMM dd, yyyy').format(DateTime.parse(depositPaidAt))}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.green.shade700,
+                                              ),
+                                            ),
+                                          ],
+                                          if (depositRefunded && depositRefundedAt != null) ...[
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              'Refunded on: ${DateFormat('MMM dd, yyyy').format(DateTime.parse(depositRefundedAt))}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.green.shade700,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                  
+                                  const SizedBox(height: 16),
+                                  
+                                  // Action Buttons
+                                  if (!depositPaid) ...[
+                                    ElevatedButton.icon(
+                                      onPressed: () => _markDepositPaid(user['id'], _currentDepositAmount),
+                                      icon: const Icon(Icons.check_circle),
+                                      label: const Text('Mark Deposit Paid'),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: Colors.green,
+                                        foregroundColor: Colors.white,
+                                        minimumSize: const Size(double.infinity, 48),
+                                      ),
+                                    ),
+                                  ] else if (!depositRefunded) ...[
+                                    OutlinedButton.icon(
+                                      onPressed: () async {
+                                        final confirm = await showDialog<bool>(
+                                          context: context,
+                                          builder: (context) => AlertDialog(
+                                            title: const Text('Refund Deposit'),
+                                            content: Text(
+                                              'Are you sure you want to mark ₹${depositAmount.toStringAsFixed(0)} as refunded to this user?',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () => Navigator.pop(context, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              ElevatedButton(
+                                                onPressed: () => Navigator.pop(context, true),
+                                                child: const Text('Refund'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (confirm == true) {
+                                          _markDepositRefunded(user['id']);
+                                        }
+                                      },
+                                      icon: const Icon(Icons.money_off),
+                                      label: const Text('Mark as Refunded'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: Colors.green,
+                                        side: BorderSide(color: Colors.green, width: 2),
+                                        minimumSize: const Size(double.infinity, 48),
+                                      ),
+                                    ),
+                                  ],
+                                  
+                                  const SizedBox(height: 8),
+                                  
+                                  // Block/Unblock User
+                                  OutlinedButton.icon(
+                                    onPressed: () async {
+                                      final newStatus = status == 'active' ? 'blocked' : 'active';
+                                      final confirm = await showDialog<bool>(
+                                        context: context,
+                                        builder: (context) => AlertDialog(
+                                          title: Text(status == 'active' ? 'Block User' : 'Activate User'),
+                                          content: Text(
+                                            status == 'active'
+                                                ? 'Are you sure you want to block this user?'
+                                                : 'Are you sure you want to activate this user?',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () => Navigator.pop(context, false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            ElevatedButton(
+                                              onPressed: () => Navigator.pop(context, true),
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: status == 'active' ? Colors.red : Colors.green,
+                                              ),
+                                              child: Text(status == 'active' ? 'Block' : 'Activate'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (confirm == true) {
+                                        _updateUserStatus(user['id'], newStatus);
+                                      }
+                                    },
+                                    icon: Icon(status == 'active' ? Icons.block : Icons.check),
+                                    label: Text(status == 'active' ? 'Block User' : 'Activate User'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: status == 'active' ? Colors.red : Colors.green,
+                                      side: BorderSide(
+                                        color: status == 'active' ? Colors.red : Colors.green,
+                                        width: 2,
+                                      ),
+                                      minimumSize: const Size(double.infinity, 48),
+                                    ),
+                                  ),
+                                  
+                                  const SizedBox(height: 8),
+                                  
+                                  // Delete User
+                                  OutlinedButton.icon(
+                                    onPressed: () async {
+                                      final userPhone = user['phone'] ?? 'User';
+                                      final confirm = await showDialog<bool>(
+                                        context: context,
+                                        builder: (context) => AlertDialog(
+                                          title: const Text('Delete User'),
+                                          content: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text('Are you sure you want to permanently delete user $userPhone?'),
+                                              const SizedBox(height: 16),
+                                              Container(
+                                                padding: const EdgeInsets.all(12),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.red.shade50,
+                                                  borderRadius: BorderRadius.circular(8),
+                                                  border: Border.all(color: Colors.red.shade200),
+                                                ),
+                                                child: Row(
+                                                  children: [
+                                                    Icon(Icons.warning, color: Colors.red.shade700, size: 20),
+                                                    const SizedBox(width: 8),
+                                                    Expanded(
+                                                      child: Text(
+                                                        'This action cannot be undone!',
+                                                        style: TextStyle(
+                                                          color: Colors.red.shade900,
+                                                          fontWeight: FontWeight.bold,
+                                                          fontSize: 12,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () => Navigator.pop(context, false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            ElevatedButton(
+                                              onPressed: () => Navigator.pop(context, true),
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: Colors.red,
+                                              ),
+                                              child: const Text('Delete'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (confirm == true) {
+                                        _deleteUser(user['id'], userPhone);
+                                      }
+                                    },
+                                    icon: const Icon(Icons.delete_forever),
+                                    label: const Text('Delete User'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.red.shade700,
+                                      side: BorderSide(
+                                        color: Colors.red.shade300,
+                                        width: 1.5,
+                                      ),
+                                      minimumSize: const Size(double.infinity, 48),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            title: Text(user.fullName),
-                            subtitle: Text(user.email),
-                            trailing: Chip(
-                              label: Text(
-                                user.role == 'admin' ? 'Admin' : 'User',
-                                style: TextStyle(
-                                  color: user.role == 'admin' ? Colors.amber.shade900 : Colors.blue.shade900,
-                                ),
-                              ),
-                              backgroundColor: user.role == 'admin' 
-                                  ? Colors.amber.shade100 
-                                  : Colors.blue.shade100,
-                              padding: const EdgeInsets.symmetric(horizontal: 4),
-                            ),
-                            onTap: () => _showUserDetails(user),
                           );
                         },
                       ),

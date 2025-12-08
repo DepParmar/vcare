@@ -166,10 +166,10 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
                   const SizedBox(height: 32),
                   
                   // Orders by Date
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(
+                      Text(        
                         'Orders Trend',
                         style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.bold,
@@ -200,14 +200,24 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
   }
   
   Widget _buildStatsGrid() {
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 2,
-      childAspectRatio: 1.5,
-      mainAxisSpacing: 16,
-      crossAxisSpacing: 16,
-      children: [
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Calculate columns for stats grid
+        int crossAxisCount = 2; // Default
+        if (constraints.maxWidth > 1200) {
+          crossAxisCount = 4; // Large screens
+        } else if (constraints.maxWidth > 800) {
+          crossAxisCount = 3; // Tablets
+        }
+        
+        return GridView.count(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: crossAxisCount,
+          childAspectRatio: 1.5,
+          mainAxisSpacing: 16,
+          crossAxisSpacing: 16,
+          children: [
         _buildStatCard(
           title: 'Total Orders',
           value: _totalOrders.toString(),
@@ -233,6 +243,8 @@ class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
           color: Colors.orange,
         ),
       ],
+        );
+      },
     );
   }
   

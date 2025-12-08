@@ -8,7 +8,10 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(
+        title: const Text('Settings'),
+        automaticallyImplyLeading: false, // Remove back button (accessed via bottom nav)
+      ),
       body: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('VCare Profile', style: TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height:8),

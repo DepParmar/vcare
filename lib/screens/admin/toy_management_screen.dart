@@ -22,6 +22,7 @@ class _ToyManagementScreenState extends State<ToyManagementScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Toy Inventory Management'),
+        automaticallyImplyLeading: false, // Remove back button (accessed via bottom nav)
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
